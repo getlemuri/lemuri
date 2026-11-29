@@ -143,38 +143,3 @@ private:
     Session *chooseTab();
 };
 
-/** The bottom panel: a shell on this computer, the activity log and the open sessions. Collapsed to its head. */
-class ActivityLog : public QWidget {
-    Q_OBJECT
-public:
-    ActivityLog(Model *model, QWidget *parent = nullptr);
-    /** The local shell, lent to the ghost window (started if needed); taken back with takeBackShell. */
-    class TerminalView *lendShell();
-    void takeBackShell();
-    bool opened() const { return isOpen; }
-    void setOpened(bool open);
-
-signals:
-    void openedChanged(bool open);
-    /** The local shell has exited. */
-    void shellGone();
-
-private:
-    void choose(int tab);
-    void fillTasks();
-    void fillSessions();
-    void startShell();
-
-    Model *model;
-    bool isOpen = false;
-    int current = 1;
-    QList<QPushButton *> tabs;
-    QWidget *body;
-    QVBoxLayout *bodyLayout;
-    QTableWidget *tasks, *sessions;
-    class TerminalView *shell = nullptr;
-    QString shellId;
-    bool lent = false;
-    QWidget *clear;
-    class IconButton *toggle;
-};

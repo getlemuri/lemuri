@@ -65,8 +65,7 @@ QWidget *separator() {
 }
 }  // namespace
 
-GhostWindow::GhostWindow(Model *model, Actions *actions, ActivityLog *log, QWidget *statusBar)
-    : model(model), actions(actions), log(log), status(statusBar) {
+GhostWindow::GhostWindow(Model *model, Actions *actions, QWidget *statusBar) : model(model), actions(actions), status(statusBar) {
     setWindowTitle("Lemuri");
     setWindowFlag(Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
@@ -145,7 +144,7 @@ GhostWindow::GhostWindow(Model *model, Actions *actions, ActivityLog *log, QWidg
     cc->addStretch(1);
     middle->addWidget(column);
 
-    // The tree (with its close icon above it) and, on its right, the terminal with the Terminal tab and the local shell.
+    // The tree (with its close icon above it) and, on its right, the terminal.
     tree = new HostTree(model, actions);
     treeColumn = new QWidget;
     treeColumn->setObjectName(GRIP);
@@ -169,33 +168,11 @@ GhostWindow::GhostWindow(Model *model, Actions *actions, ActivityLog *log, QWidg
     console = new ConsoleView(model, actions, controls());
     console->setObjectName(GRIP);
     connect(console, &ConsoleView::terminalsWanted, this, [this] { showTeam(false); });
-    auto *upper = new QWidget;
-    upper->setObjectName(GRIP);
-    auto *uc = new QVBoxLayout(upper);
-    uc->setContentsMargins(0, 0, 0, 0);
-    uc->setSpacing(0);
-    uc->addWidget(console, 1);
-    auto *shellHead = new QHBoxLayout;
-    shellHead->setContentsMargins(4, 0, 0, 0);
-    shellTab = new IconButton("terminal", 13, QSize(26, 22), T("log.tab.terminal"));
-    shellTab->setCheckable(true);
-    shellTab->colour = Theme::ghostControl;
-    shellTab->hoverColour = Theme::actionHover;
-    shellTab->hoverBackground = Theme::hover;
-    shellTab->checkedBackground = Theme::hover;
-    connect(shellTab, &QAbstractButton::clicked, this, [this](bool on) { showShell(on); });
-    shellHead->addWidget(shellTab);
-    shellHead->addStretch(1);
-    uc->addLayout(shellHead);
-    vertical = new QSplitter(Qt::Vertical);
-    vertical->setChildrenCollapsible(false);
-    vertical->setHandleWidth(2);
-    vertical->addWidget(upper);
     split = new QSplitter(Qt::Horizontal);
     split->setChildrenCollapsible(false);
     split->setHandleWidth(2);
     split->addWidget(treeColumn);
-    split->addWidget(vertical);
+    split->addWidget(console);
     split->setStretchFactor(1, 1);
     split->setSizes({240, 900});
     middle->addWidget(split, 1);
@@ -204,10 +181,6 @@ GhostWindow::GhostWindow(Model *model, Actions *actions, ActivityLog *log, QWidg
     outer->addWidget(status);
     status->show();
 
-    connect(log, &ActivityLog::shellGone, this, [this] {
-        shellTab->setChecked(false);
-        showShell(false);
-    });
     // The sharing page when chosen (here or in the status bar), the terminal again when a host is.
     connect(model, &Model::positionChanged, this, [this] {
         Position::Kind k = this->model->position().kind;
@@ -225,7 +198,6 @@ GhostWindow::GhostWindow(Model *model, Actions *actions, ActivityLog *log, QWidg
 
 GhostWindow::~GhostWindow() {
     qApp->removeEventFilter(this);
-    showShell(false);
     // The status bar goes back to its window before this one is gone.
     if (status && status->parent() == this) {
         layout()->removeWidget(status);
@@ -329,32 +301,6 @@ void GhostWindow::showTeam(bool show) {
     console->setPage(show ? teamPage : nullptr);
     teamButton->setChecked(show);
     terminalButton->setChecked(!show);
-}
-
-/** The local shell of the bottom panel, under the terminal; given back to the panel when it goes. */
-void GhostWindow::showShell(bool show) {
-    if (show == bool(shellBox)) return;
-    if (show) {
-        shell = log->lendShell();
-        shellBox = new QWidget;
-        auto *l = new QVBoxLayout(shellBox);
-        l->setContentsMargins(0, 0, 0, 0);
-        l->addWidget(shell);
-        shell->setGhost(true);
-        shell->show();
-        vertical->addWidget(shellBox);
-        int h = vertical->height();
-        vertical->setSizes({int(h * 0.7), h - int(h * 0.7)});
-        shell->setFocus();
-    } else {
-        if (shell) {
-            shell->setGhost(false);
-            shell->setParent(nullptr);
-        }
-        delete shellBox;
-        shellBox = nullptr;
-        log->takeBackShell();
-    }
 }
 
 void GhostWindow::refreshControls() {

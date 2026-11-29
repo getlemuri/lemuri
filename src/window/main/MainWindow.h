@@ -7,7 +7,6 @@
 #include <QWidget>
 
 class Actions;
-class ActivityLog;
 class Backend;
 class HostTree;
 class IconButton;
@@ -31,7 +30,6 @@ public:
     /** The settings of the "ui" node: whether the host column is open. */
     void prefs(const QJsonObject &ui);
     Actions *commands() const { return actions; }
-    void openLog() const;
     /** The ghost window while in ghost mode, otherwise null. */
     QWidget *ghostWindow() const;
 
@@ -76,9 +74,8 @@ private:
     Actions *actions;
     HostTree *tree = nullptr;
     QWidget *column = nullptr;
-    QSplitter *horizontal = nullptr, *vertical = nullptr;
-    ActivityLog *log = nullptr;
-    IconButton *hostsButton = nullptr, *consoleButton = nullptr, *teamButton = nullptr, *logButton = nullptr;
+    QSplitter *horizontal = nullptr;
+    IconButton *hostsButton = nullptr, *consoleButton = nullptr, *teamButton = nullptr;
     QWidget *areaHead = nullptr;
     QLabel *title = nullptr;
     QHBoxLayout *areaActions = nullptr;

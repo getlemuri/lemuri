@@ -22,7 +22,6 @@ shots=(
     "folder|folder:prod||"
     "host|host:a1||"
     "team|team||"
-    "log|log||1"
     "console|console:a3||"
     "edit-host|dc|edit:a2|"
     "new-host|dc|new:lab|"

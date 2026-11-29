@@ -33,13 +33,12 @@
 
 namespace {
 /** A node of LEMURI_SHOT_NODE, or of the "show" action. */
-void show(MainWindow *window, Model *model, const QString &node) {
+void show(Model *model, const QString &node) {
     if (node == "dc") model->select(Position::Datacenter);
     else if (node == "team") model->select(Position::Team);
     else if (node.startsWith("folder:")) model->select(Position::Folder, node.mid(7));
     else if (node.startsWith("host:")) model->select(Position::HostItem, node.mid(5));
     else if (node.startsWith("console:")) model->showOrOpen(node.mid(8));
-    else if (node == "log") window->openLog();
 }
 
 /** The splash screen of the "splash" action, grabbed instead of the window. */
@@ -114,7 +113,7 @@ void Shots::act(MainWindow *window, Model *model, Backend *backend, const QStrin
     }
     else if (a == "export") BackupDialogs::exportAll(model, actions, window);
     else if (a == "sessions") sessions(model, arg);
-    else if (a == "show") show(window, model, arg);
+    else if (a == "show") show(model, arg);
     else if (a == "group") model->openSplit(arg.split('+'));
     else if (a == "groups") {
         // Two made-up launch groups, for the menu of the recent servers.
@@ -209,7 +208,7 @@ void Shots::act(MainWindow *window, Model *model, Backend *backend, const QStrin
 namespace {
 /** Shows the node and, a moment later, does the actions (separated by ";", 800 ms apart). */
 void stage(MainWindow *window, Model *model, Backend *backend, const QString &node, const QString &actions) {
-    show(window, model, node);
+    show(model, node);
     QStringList list = actions.split(';', Qt::SkipEmptyParts);
     for (int i = 0; i < list.size(); i++)
         QTimer::singleShot(300 + 800 * i, window, [=] { Shots::act(window, model, backend, list[i]); });

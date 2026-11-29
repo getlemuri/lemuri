@@ -98,15 +98,6 @@ private:
     std::unique_ptr<Pane> pane;
 };
 
-/** A line of the activity log, from the backend's "task" events. */
-struct Task {
-    enum class Outcome { Running, Ok, Error };
-    int id = 0;
-    qint64 start = 0, end = 0;
-    QString target, text, detail;
-    Outcome outcome = Outcome::Running;
-};
-
 /** What is in view: a node of the tree and, for a host, its summary or its console. */
 struct Position {
     enum Kind { Datacenter, Folder, HostItem, Received, Team };
@@ -193,13 +184,10 @@ public:
     void setHello(const QJsonObject &hello);
 
     // ── Log, transfers ──
-    const QList<Task> &tasks() const { return d.tasks; }
     /** Running ones, then those ended since the last summary was closed. */
     const QList<Transfer> &transfers() const { return d.transfers; }
     /** The summary closed: transfersChanged follows. */
     void clearTransfers();
-    /** The log keeps only what is still running: tasksChanged follows. */
-    void clearEndedTasks();
 
     // ── Navigation ──
     const Position &position() const { return d.position; }
@@ -259,7 +247,6 @@ signals:
     /** A host sent by a contact has just arrived: the interface offers it at once. */
     void arrival(const QJsonObject &delivery);
     void updateChanged();
-    void tasksChanged();
     void transfersChanged();
     void positionChanged();
     void sessionsChanged();
@@ -298,7 +285,6 @@ private:
         QJsonObject updateOffered, updateAvailable;
         QString version = "v0.1";
         QJsonObject info;
-        QList<Task> tasks;
         QList<Transfer> transfers;
         Position position;
         QList<Session *> sessions;

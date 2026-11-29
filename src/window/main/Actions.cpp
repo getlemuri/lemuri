@@ -88,6 +88,7 @@ QWidget *hostBadge(const QString &name) {
     QFont font("DejaVu Sans Mono");
     font.setPixelSize(12);
     auto *text = new QLabel(QFontMetrics(font).elidedText(name, Qt::ElideRight, BADGE_WIDTH));
+    text->setObjectName("hostName");
     text->setFont(font);
     Theme::style(text, "color: @actionIcon;");
     row->addWidget(icon);

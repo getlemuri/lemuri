@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSplitter>
+#include <QStyle>
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -760,6 +761,15 @@ QWidget *HostSummaryView::securityCard(const QString &prefix, const QString &ico
 // ── Console ──
 
 namespace {
+/** A thin upright line between the groups on the band. */
+class Separator : public QWidget {
+public:
+    Separator() { setFixedSize(11, 13); }
+
+protected:
+    void paintEvent(QPaintEvent *) override { QPainter(this).fillRect(QRect(5, 0, 1, height()), Theme::bandSeparator); }
+};
+
 /** Over a terminal while it connects: a turning arc, the host and where. */
 class Connecting : public QWidget {
 public:
@@ -1071,9 +1081,13 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
     auto *bar = new QWidget;
     bar->setObjectName("terminalActions");
     bar->setAttribute(Qt::WA_StyledBackground);
-    // No edge at its foot: it fades into the terminal's background (in ghost mode, into the see-through).
-    Theme::style(bar, ghost ? "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,0.08), stop:1 rgba(255,255,255,0)); }"
-                                        : "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @terminalActions, stop:0.45 @terminalActions, stop:1 @terminalBg); }");
+    // Its height is matched by the head over the hosts on the left (MainWindow::hostColumn).
+    bar->setFixedHeight(22);
+    // The band shades across like the window's backdrop behind the tabs; in ghost mode it fades into the see-through.
+    // The terminal being typed in has its band a step lighter.
+    Theme::style(bar, QString(ghost ? "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,0.08), stop:1 rgba(255,255,255,0)); }"
+                                    : "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @backdropFrom, stop:0.55 @backdropMiddle, stop:1 @backdropTo); }")
+                          + (ghost ? "" : " #terminalActions[typing=\"true\"] { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @backdropMiddle, stop:1 @backdropTo); }"));
     auto *row = new QHBoxLayout(bar);
     row->setContentsMargins(6, 2, 6, 2);
     row->setSpacing(2);
@@ -1086,12 +1100,28 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
         l->setContentsMargins(0, 0, 0, 0);
         l->setSpacing(2);
     }
-    if (!buttons.isEmpty() && s->hostId != Host::LOCAL) ll->addWidget(buttons.takeFirst());
+    // Lines set the host apart from the title, and the title from the commands.
+    if (!buttons.isEmpty() && s->hostId != Host::LOCAL) {
+        ll->addWidget(buttons.takeFirst());
+        ll->addWidget(new Separator);
+    }
     ll->addStretch(1);
     rl->addStretch(1);
+    if (!buttons.isEmpty()) rl->addWidget(new Separator);
     for (QWidget *b : buttons) rl->addWidget(b);
+    // On the band (not in ghost mode, where it is see-through): its own colours for the text and the icons.
+    if (!ghost) {
+        for (QWidget *side : {left, right}) {
+            for (IconButton *b : side->findChildren<IconButton *>())
+                if (b->colour.get() == Theme::actionIcon) {
+                    b->colour = Theme::bandIcon;
+                    b->hoverColour = Theme::bandHover;
+                }
+            for (QLabel *l : side->findChildren<QLabel *>("hostName")) Theme::style(l, "color: @bandText;");
+        }
+    }
     auto *title = new QLabel(s->view->windowTitle());
-    Theme::style(title, "color: @faint; font-size: 11px; padding: 0 8px;");
+    Theme::style(title, ghost ? "color: @faint; font-size: 11px; padding: 0 8px;" : "color: @bandText; font-size: 11px; padding: 0 8px;");
     title->setAlignment(Qt::AlignCenter);
     title->setMinimumWidth(0);
     connect(s->view, &QWidget::windowTitleChanged, title, &QLabel::setText);
@@ -1109,6 +1139,19 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
     }
     content->show();
     auto *sl = new Slot(content, bar, cover, synced, ghost);
+    // It stays on the last terminal typed in while the keyboard is elsewhere (the tree, another window).
+    TerminalView *view = s->view;
+    auto typing = [bar, view](QWidget *now) {
+        if (!qobject_cast<TerminalView *>(now)) return;
+        bool on = now == view;
+        if (bar->property("typing").toBool() == on) return;
+        bar->setProperty("typing", on);
+        bar->style()->unpolish(bar);
+        bar->style()->polish(bar);
+        bar->update();
+    };
+    if (view->hasFocus()) typing(view);
+    connect(qApp, &QApplication::focusChanged, bar, [typing](QWidget *, QWidget *now) { typing(now); });
     // A menu and file drops, once per terminal: the view outlives the console.
     if (!s->view->property("wired").toBool()) {
         s->view->setProperty("wired", true);
@@ -1129,197 +1172,3 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
     return sl;
 }
 
-// ── Activity log ──
-
-ActivityLog::ActivityLog(Model *model, QWidget *parent) : QWidget(parent), model(model) {
-    auto *col = new QVBoxLayout(this);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(0);
-    auto *head = new QWidget;
-    head->setFixedHeight(28);
-    head->setObjectName("logHead");
-    head->setAttribute(Qt::WA_StyledBackground);
-    Theme::style(head, "#logHead { background: @veilHead; border-top-left-radius: 5px; border-top-right-radius: 5px; }"
-                        "#logHead QPushButton { border: none; border-radius: 0; background: transparent; color: @faint;"
-                        " min-height: 28px; max-height: 28px; padding: 0 12px; border-right: 1px solid @border; }"
-                        "#logHead QPushButton:checked { background: @veilDeep; color: @text; font-weight: bold; }");
-    auto *row = new QHBoxLayout(head);
-    row->setContentsMargins(6, 0, 4, 0);
-    row->setSpacing(0);
-    for (int i = 0; i < 3; i++) {
-        auto *b = new QPushButton;
-        b->setCheckable(true);
-        b->setCursor(Qt::PointingHandCursor);
-        connect(b, &QPushButton::clicked, this, [this, i] {
-            setOpened(true);
-            choose(i);
-        });
-        tabs << b;
-        row->addWidget(b);
-    }
-    tabs[0]->setText(T("log.tab.terminal"));
-    tabs[1]->setText(T("log.tab.tasks"));
-    row->addStretch(1);
-    clear = Ui::action("trash", T("log.clear"), [this] {
-        this->model->clearEndedTasks();
-    });
-    row->addWidget(clear);
-    toggle = Ui::action("up", T("log.open"), [this] { setOpened(!isOpen); });
-    row->addWidget(toggle);
-    col->addWidget(head);
-
-    body = new QWidget;
-    bodyLayout = new QVBoxLayout(body);
-    bodyLayout->setContentsMargins(0, 0, 0, 0);
-    tasks = grid({T("log.col.start"), T("log.col.end"), T("common.host"), T("log.col.description"), T("common.status")});
-    Theme::style(tasks, "QTableWidget { border: none; }");
-    for (int i = 0; i < 5; i++) tasks->setColumnWidth(i, QList<int>{150, 150, 150, 360, 320}[i]);
-    tasks->horizontalHeader()->setStretchLastSection(true);
-    sessions = grid({T("sessions.col.session"), T("sessions.col.destination"), T("common.status"), T("sessions.col.started")});
-    Theme::style(sessions, "QTableWidget { border: none; }");
-    sessions->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    connect(sessions, &QTableWidget::cellDoubleClicked, this, [this](int r, int) {
-        int i = sessions->item(r, 0)->data(Qt::UserRole).toInt();
-        if (i >= 0 && i < this->model->sessions().size()) this->model->showSession(this->model->sessions()[i]);
-    });
-    bodyLayout->addWidget(tasks);
-    bodyLayout->addWidget(sessions);
-    col->addWidget(body, 1);
-
-    connect(model, &Model::tasksChanged, this, &ActivityLog::fillTasks);
-    connect(model, &Model::sessionsChanged, this, &ActivityLog::fillSessions);
-    connect(model, &Model::sessionChanged, this, &ActivityLog::fillSessions);
-    connect(model->backend(), &Backend::data, this, [this](const QString &id, const QString &text) {
-        if (shell && id == shellId) shell->write(text);
-    });
-    connect(model->backend(), &Backend::state, this, [this](const QString &id, const QString &state, const QString &) {
-        // The local shell exited: back to the tasks; the next click starts a new one.
-        if (!shell || id != shellId || state != "CLOSED") return;
-        shell->deleteLater();
-        shell = nullptr;
-        shellId.clear();
-        emit shellGone();
-        if (current == 0) choose(1);
-    });
-    fillTasks();
-    fillSessions();
-    choose(1);
-    setOpened(false);
-}
-
-TerminalView *ActivityLog::lendShell() {
-    if (!shell) startShell();
-    bodyLayout->removeWidget(shell);
-    shell->setParent(nullptr);
-    lent = true;
-    if (current == 0) choose(1);
-    return shell;
-}
-
-void ActivityLog::takeBackShell() {
-    lent = false;
-    if (!shell) return;
-    shell->setGhost(false);
-    shell->setParent(body);
-    bodyLayout->addWidget(shell);
-    shell->setVisible(current == 0);
-}
-
-void ActivityLog::setOpened(bool open) {
-    isOpen = open;
-    body->setVisible(open);
-    toggle->setIconName(open ? "down" : "up");
-    toggle->setToolTip(open ? T("log.collapse") : T("log.open"));
-    clear->setVisible(open && current == 1);
-    setMaximumHeight(open ? QWIDGETSIZE_MAX : 28);
-    setMinimumHeight(open ? 120 : 28);
-    emit openedChanged(open);
-}
-
-void ActivityLog::choose(int tab) {
-    current = tab;
-    for (int i = 0; i < tabs.size(); i++) tabs[i]->setChecked(i == tab);
-    tasks->setVisible(tab == 1);
-    sessions->setVisible(tab == 2);
-    clear->setVisible(isOpen && tab == 1);
-    if (tab == 0) {
-        if (lent) {
-            current = 1;
-            return choose(1);
-        }
-        if (!shell) startShell();
-        shell->show();
-        shell->setFocus();
-    } else if (shell) {
-        shell->hide();
-    }
-}
-
-void ActivityLog::startShell() {
-    shell = new TerminalView;
-    shell->setTypesCommands(model->typesCommands());
-    connect(model, &Model::typesCommandsChanged, shell, &TerminalView::setTypesCommands);
-    bodyLayout->addWidget(shell);
-    connect(shell, &TerminalView::input, this, [this](const QByteArray &b) {
-        if (!shellId.isEmpty()) model->backend()->request("session.input", {{"session", shellId}, {"data", QString::fromUtf8(b)}});
-    });
-    connect(shell, &TerminalView::resized, this, [this](int c, int r) {
-        if (!shellId.isEmpty()) model->backend()->request("session.resize", {{"session", shellId}, {"cols", c}, {"rows", r}});
-    });
-    connect(shell, &TerminalView::menuRequested, this, [this](const QPoint &at) {
-        QMenu m;
-        m.addAction(Icons::icon("copy", 13, Theme::text), T("terminal.copy"), shell, &TerminalView::copySelection)->setEnabled(shell->hasSelection());
-        m.addAction(Icons::icon("paste", 13, Theme::text), T("terminal.paste"), shell, &TerminalView::pasteClipboard);
-        m.exec(at);
-    });
-    TerminalView *t = shell;
-    QTimer::singleShot(0, this, [this, t] {
-        if (shell != t) return;
-        model->request(this, "session.open", {{"local", true}, {"cols", t->columns()}, {"rows", t->lines()}}, [this, t](const QJsonValue &v) {
-            if (shell != t) return;
-            shellId = v.toObject()["session"].toString();
-            model->backend()->request("session.resize", {{"session", shellId}, {"cols", t->columns()}, {"rows", t->lines()}});
-        });
-    });
-}
-
-void ActivityLog::fillTasks() {
-    tasks->setRowCount(int(model->tasks().size()));
-    for (int r = 0; r < model->tasks().size(); r++) {
-        const Task &t = model->tasks()[r];
-        bool error = t.outcome == Task::Outcome::Error;
-        auto put = [&](int c, const QString &text) {
-            QTableWidgetItem *i = cell(text);
-            if (error) i->setForeground(Theme::critical);
-            tasks->setItem(r, c, i);
-        };
-        put(0, Ui::dateTime(t.start));
-        put(1, t.end ? Ui::dateTime(t.end) : QString());
-        put(2, t.target);
-        put(3, t.text);
-        put(4, "");
-        QLabel *chip = t.outcome == Task::Outcome::Running ? Ui::chip("info", T("log.running")) : t.outcome == Task::Outcome::Ok ? Ui::chip("ok", T("log.ok"))
-                     : Ui::chip("error", t.detail.isEmpty() ? T("session.state.error") : t.detail);
-        chip->setToolTip(t.detail);
-        tasks->setCellWidget(r, 4, centred(chip));
-    }
-    tasks->scrollToBottom();
-}
-
-void ActivityLog::fillSessions() {
-    tabs[2]->setText(T("log.tab.sessions", int(model->sessions().size())));
-    sessions->setRowCount(int(model->sessions().size()));
-    for (int r = 0; r < model->sessions().size(); r++) {
-        Session *s = model->sessions()[r];
-        const Host *h = model->host(s->hostId);
-        QTableWidgetItem *first = cell(s->title);
-        first->setData(Qt::UserRole, r);
-        sessions->setItem(r, 0, first);
-        sessions->setItem(r, 1, cell(h ? h->destination() : QString()));
-        using State = Session::State;
-        QString tone = s->state == State::Connected ? "ok" : s->state == State::Error ? "error" : s->state == State::Closed ? "neutral" : "info";
-        sessions->setItem(r, 2, cell(""));
-        sessions->setCellWidget(r, 2, centred(Ui::chip(tone, Ui::sessionStateText(s->state))));
-        sessions->setItem(r, 3, cell(Ui::dateTime(s->started)));
-    }
-}

@@ -11,9 +11,18 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ### Changed
 - The app icon: its tile is near black now, with a hint of green behind the lemur.
+- The band over each terminal shades across like the window behind the tabs, a little lighter on the terminal being
+  typed in, and thin lines set the host apart from the title and the title from the commands. The head over the
+  hosts on the left is as tall as the tabs and the band, so their lines meet.
+- The status bar is shorter: the number of sessions by the terminal icon, then the team and the vault as icons alone,
+  green when ready or open and red when not, with the words in their tooltips.
 - The update window shows each step with its mark (done, in progress, failed) and what it gave (the size, the key
   that signed, the versions), and below, as in Synaptic, the output of apt as it comes. Long texts wrap instead of
   being cut, and a failure says apt's own reason.
+
+### Removed
+- The bottom panel (Terminal, Task, Sessions) and its button in the activity bar, and the local shell of ghost mode,
+  which came from that panel.
 
 ### Fixed
 - The .deb from GitHub installs on Ubuntu 25.04 and later and on Debian 13, where some Qt libraries are named without

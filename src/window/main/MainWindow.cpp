@@ -132,10 +132,6 @@ void MainWindow::layOut() {
     auto *panels = new QVBoxLayout;
     panels->setContentsMargins(0, 0, 3, 3);
     panels->setSpacing(0);
-    vertical = new QSplitter(Qt::Vertical);
-    vertical->setHandleWidth(3);
-    vertical->setChildrenCollapsible(false);
-    Theme::style(vertical, "QSplitter::handle { background: transparent; }");
     horizontal = new QSplitter(Qt::Horizontal);
     horizontal->setHandleWidth(3);
     horizontal->setChildrenCollapsible(false);
@@ -145,23 +141,7 @@ void MainWindow::layOut() {
     horizontal->addWidget(centralArea());
     horizontal->setStretchFactor(1, 1);
     horizontal->setSizes({370, 1030});
-    vertical->addWidget(horizontal);
-    auto *logPanel = new Panel(Theme::veil);
-    auto *lp = new QVBoxLayout(logPanel);
-    lp->setContentsMargins(0, 0, 0, 0);
-    log = new ActivityLog(model);
-    lp->addWidget(log);
-    vertical->addWidget(logPanel);
-    vertical->setStretchFactor(0, 1);
-    connect(log, &ActivityLog::openedChanged, this, [this, logPanel](bool open) {
-        logPanel->setMaximumHeight(open ? QWIDGETSIZE_MAX : 28);
-        logPanel->setMinimumHeight(open ? 120 : 28);
-        int total = vertical->height();
-        vertical->setSizes(open ? QList<int>{int(total * 0.74), total - int(total * 0.74)} : QList<int>{total - 28, 28});
-        refreshActivity();
-    });
-    logPanel->setMaximumHeight(28);
-    panels->addWidget(vertical, 1);
+    panels->addWidget(horizontal, 1);
     middle->addLayout(panels, 1);
     outer->addLayout(middle, 1);
     statusWidget = statusBar();
@@ -313,8 +293,6 @@ QWidget *MainWindow::activityBar() {
         actions->recentBeside(recent);
     });
     col->addStretch(1);
-    logButton = activity("list", T("activity.log"));
-    connect(logButton, &QAbstractButton::clicked, this, [this] { log->setOpened(!log->opened()); });
     IconButton *settings = activity("gear", T("activity.settings"));
     connect(settings, &QAbstractButton::clicked, this, [this, settings] {
         settings->setChecked(false);
@@ -336,6 +314,8 @@ QWidget *MainWindow::hostColumn() {
     head->setObjectName("hostHead");
     Theme::style(head, "#hostHead { border-bottom: 1px solid @border; }"
                         "#hostHead QLineEdit { background: transparent; border: none; padding: 0; min-height: 20px; }");
+    // As tall as the tab strip (23) and the band over the terminals (22) together, so its bottom line meets the band's.
+    head->setFixedHeight(45);
     auto *row = new QHBoxLayout(head);
     row->setContentsMargins(10, 6, 6, 6);
     row->setSpacing(2);
@@ -394,7 +374,8 @@ QWidget *MainWindow::centralArea() {
     areaHead->setObjectName("areaHead");
     areaHead->setAttribute(Qt::WA_StyledBackground);
     Theme::style(areaHead, "#areaHead { background: @veilHead; border-bottom: 1px solid @border; }");
-    areaHead->setMinimumHeight(38);
+    // As tall as the head over the hosts on the left, so their bottom lines meet.
+    areaHead->setMinimumHeight(45);
     auto *row = new QHBoxLayout(areaHead);
     row->setContentsMargins(14, 4, 12, 4);
     row->setSpacing(8);
@@ -418,8 +399,22 @@ QWidget *MainWindow::statusBar() {
     auto *row = new QHBoxLayout(bar);
     row->setContentsMargins(6, 0, 6, 0);
     row->setSpacing(0);
+    // The sessions as an icon and their number, then the team and the vault as icons alone, green when ready or open,
+    // red when not; lines between them. Their tooltips say it in words.
+    auto line = [row] {
+        auto *l = new QWidget;
+        l->setFixedSize(1, 13);
+        l->setAttribute(Qt::WA_StyledBackground);
+        Theme::style(l, "background: @edge;");
+        row->addWidget(l);
+    };
     row->addWidget(new StatusItem(sessionsIcon, sessionsLabel, "terminal", Theme::sessionsIcon));
+    line();
     row->addWidget(new StatusItem(teamIcon, teamLabel, "group", Theme::teamIcon, [this] { model->select(Position::Team); }));
+    teamLabel->hide();
+    line();
+    row->addWidget(new StatusItem(vaultIcon, vaultLabel, "lock", Theme::vaultIcon, [this] { actions->toggleVault(); }));
+    vaultLabel->hide();
     row->addStretch(1);
 
     // The transfer in progress, or their total; at the end a summary.
@@ -473,8 +468,6 @@ QWidget *MainWindow::statusBar() {
     });
     updateItem->setToolTip(T("status.update.tip"));
     row->addWidget(updateItem);
-    auto *vault = new StatusItem(vaultIcon, vaultLabel, "lock", Theme::vaultIcon, [this] { actions->toggleVault(); });
-    row->addWidget(vault);
     QLabel *versionIcon;
     row->addWidget(new StatusItem(versionIcon, versionLabel, "terminal", Qt::transparent));
     QPixmap logo(":/logo.png");
@@ -591,22 +584,22 @@ void MainWindow::refreshActivity() {
     teamButton->setChecked(model->position().kind == Position::Team);
     teamButton->badge = model->deliveries();
     teamButton->update();
-    logButton->setChecked(log && log->opened());
     // Ghost mode needs a terminal to show.
     if (ghostButton) ghostButton->setEnabled(!model->sessions().isEmpty());
 }
 
 void MainWindow::refreshStatus() {
     int n = model->connected(QString());
-    sessionsLabel->setText(n == 1 ? T("status.sessionConnected", n) : T("status.sessionsConnected", n));
+    sessionsLabel->setText(QString::number(n));
+    sessionsLabel->parentWidget()->setToolTip(n == 1 ? T("status.sessionConnected", n) : T("status.sessionsConnected", n));
     sessionsIcon->setPixmap(Icons::pixmap("terminal", 13, n ? Theme::sessionsIcon : QColor(79, 193, 255, 150), 2, devicePixelRatioF()));
     bool ready = model->teamState() == Model::TeamState::Ready;
-    teamLabel->setText(T("status.team", T(ready ? "sharing.state.ready" : "sharing.state.vaultLocked")));
-    teamLabel->parentWidget()->setToolTip(model->teamMessage());
-    teamIcon->setPixmap(Icons::pixmap("group", 13, ready ? Theme::updateIcon : Theme::teamIcon, 2, devicePixelRatioF()));
-    vaultLabel->setText(model->vaultOpen() ? T("status.vault.open") : T("status.vault.locked"));
-    vaultLabel->parentWidget()->setToolTip(model->vaultOpen() ? T("status.vault.lockTip") : T("status.vault.unlockTip"));
-    vaultIcon->setPixmap(Icons::pixmap(model->vaultOpen() ? "lock-open" : "lock", 13, model->vaultOpen() ? Theme::updateIcon : Theme::vaultIcon, 2, devicePixelRatioF()));
+    QString team = T("status.team", T(ready ? "sharing.state.ready" : "sharing.state.vaultLocked"));
+    teamLabel->parentWidget()->setToolTip(model->teamMessage().isEmpty() ? team : team + "\n" + model->teamMessage());
+    teamIcon->setPixmap(Icons::pixmap("group", 13, ready ? Theme::ok : Theme::failure, 2, devicePixelRatioF()));
+    bool open = model->vaultOpen();
+    vaultLabel->parentWidget()->setToolTip(T(open ? "status.vault.open" : "status.vault.locked") + "\n" + T(open ? "status.vault.lockTip" : "status.vault.unlockTip"));
+    vaultIcon->setPixmap(Icons::pixmap(open ? "lock-open" : "lock", 13, open ? Theme::ok : Theme::failure, 2, devicePixelRatioF()));
     updateItem->setVisible(!model->updateOffered().isEmpty());
     if (!model->updateOffered().isEmpty()) updateLabel->setText(T("status.update", model->updateOffered()["tag"].toString()));
     titleBar->setUpdate(model->updateAvailable().isEmpty() ? QString() : T("update.title", model->updateAvailable()["tag"].toString()));
@@ -687,10 +680,6 @@ void MainWindow::refreshTransfers() {
 
 // ── Ghost mode, tray ──
 
-void MainWindow::openLog() const {
-    log->setOpened(true);
-}
-
 QWidget *MainWindow::ghostWindow() const {
     return ghost;
 }
@@ -704,7 +693,7 @@ void MainWindow::enterGhost() {
     }
     QRect where = geometry().adjusted(frame, frame, -frame, -frame);
     layout()->removeWidget(statusWidget);
-    ghost = new GhostWindow(model, actions, log, statusWidget);
+    ghost = new GhostWindow(model, actions, statusWidget);
     // The console lets go of the terminals: from now on they live in the ghost.
     showNode();
     connect(ghost, &GhostWindow::leave, this, &MainWindow::leaveGhost, Qt::QueuedConnection);

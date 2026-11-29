@@ -6,7 +6,6 @@
 #include <QWidget>
 
 class Actions;
-class ActivityLog;
 class ConsoleView;
 class HostTree;
 class IconButton;
@@ -14,7 +13,6 @@ class Model;
 class QSlider;
 class QSplitter;
 class QVBoxLayout;
-class TerminalView;
 
 /**
  * Ghost mode: the main window goes away and a borderless window takes its place,
@@ -26,7 +24,7 @@ class TerminalView;
 class GhostWindow : public QWidget {
     Q_OBJECT
 public:
-    GhostWindow(Model *model, Actions *actions, ActivityLog *log, QWidget *statusBar);
+    GhostWindow(Model *model, Actions *actions, QWidget *statusBar);
     ~GhostWindow() override;
     /** Shows it where `from` was. */
     void start(const QRect &from);
@@ -50,7 +48,6 @@ protected:
 private:
     QWidget *controls();
     void showTree(bool show);
-    void showShell(bool show);
     /** The sharing page under the tabs in place of the terminal, or the terminal again. */
     void showTeam(bool show);
     void dock(const QString &side);
@@ -61,19 +58,16 @@ private:
 
     Model *model;
     Actions *actions;
-    ActivityLog *log;
     QWidget *status;
     HostTree *tree = nullptr;
     QWidget *treeColumn = nullptr;
-    QSplitter *split = nullptr, *vertical = nullptr;
+    QSplitter *split = nullptr;
     ConsoleView *console = nullptr;
     QWidget *teamPage = nullptr;
     IconButton *teamButton = nullptr, *terminalButton = nullptr;
-    IconButton *hostsButton = nullptr, *maximizeButton = nullptr, *shellTab = nullptr;
+    IconButton *hostsButton = nullptr, *maximizeButton = nullptr;
     QList<IconButton *> dockButtons;
     QSlider *opacity = nullptr;
-    QPointer<TerminalView> shell;
-    QWidget *shellBox = nullptr;
     double alpha = 0.55;
     QString docked;
     bool maximized = false;

@@ -48,10 +48,6 @@ Session::State Session::parse(const QString &state) {
 }
 
 namespace {
-Task::Outcome taskOutcome(const QString &o) {
-    return o == "OK" ? Task::Outcome::Ok : o == "ERROR" ? Task::Outcome::Error : Task::Outcome::Running;
-}
-
 Transfer::Outcome transferOutcome(const QString &o) {
     if (o == "DONE") return Transfer::Outcome::Done;
     if (o == "CANCELLED") return Transfer::Outcome::Cancelled;
@@ -206,23 +202,6 @@ void Model::onEvent(const QString &name, const QJsonObject &m) {
         d.updateOffered = m["offered"].toObject();
         d.updateAvailable = m["available"].toObject();
         emit updateChanged();
-    } else if (name == "task") {
-        int id = m["id"].toInt();
-        auto it = std::find_if(d.tasks.begin(), d.tasks.end(), [id](const Task &t) { return t.id == id; });
-        if (it == d.tasks.end()) {
-            Task t;
-            t.id = id;
-            t.start = qint64(m["when"].toDouble(QDateTime::currentMSecsSinceEpoch()));
-            t.target = m["target"].toString();
-            t.text = m["text"].toString();
-            t.outcome = taskOutcome(m["outcome"].toString());
-            d.tasks.append(t);
-        } else if (it->outcome == Task::Outcome::Running) {
-            it->outcome = taskOutcome(m["outcome"].toString());
-            it->detail = m["detail"].toString();
-            it->end = qint64(m["ended"].toDouble(QDateTime::currentMSecsSinceEpoch()));
-        }
-        emit tasksChanged();
     } else if (name == "transfer") {
         int id = m["transfer"].toInt();
         auto it = std::find_if(d.transfers.begin(), d.transfers.end(), [id](const Transfer &t) { return t.id == id; });
@@ -642,12 +621,6 @@ void Model::setUpdateAvailable(const QJsonObject &release) {
 void Model::clearTransfers() {
     d.transfers.clear();
     emit transfersChanged();
-}
-
-void Model::clearEndedTasks() {
-    d.tasks.erase(std::remove_if(d.tasks.begin(), d.tasks.end(), [](const Task &t) { return t.outcome != Task::Outcome::Running; }),
-                  d.tasks.end());
-    emit tasksChanged();
 }
 
 QStringList Model::recentHosts() const {

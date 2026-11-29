@@ -138,7 +138,14 @@ inline QColor terminalPalette[16] = {QColor("#2e3436"), QColor("#cc0000"), QColo
                                            QColor("#3465a4"), QColor("#75507b"), QColor("#06989a"), QColor("#d3d7cf"),
                                            QColor("#555753"), QColor("#ef2929"), QColor("#8ae234"), QColor("#fce94f"),
                                            QColor("#729fcf"), QColor("#ad7fa8"), QColor("#34e2e2"), QColor("#eeeeec")};
-inline QColor terminalActions("#13211c");
+inline QColor terminalActions("#252526");
+/** The band of the terminal being typed in. */
+inline QColor bandTyping("#343437");
+// On the band over each terminal: its text, its icons, its icons under the mouse and the lines between its groups.
+inline QColor bandText("#dfe3e1");
+inline QColor bandIcon("#b9bfbc");
+inline QColor bandHover("#ffffff");
+inline QColor bandSeparator(255, 255, 255, 56);
 inline QColor terminalBg("#000000");
 inline QColor terminalFg("#d6dde6");
 inline QColor terminalSelection("#264f78");
