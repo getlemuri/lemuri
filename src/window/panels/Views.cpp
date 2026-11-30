@@ -23,6 +23,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
+#include <QLinearGradient>
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -868,9 +869,47 @@ private:
  * A slot: a band across its top (as Terminator's title bars: the host, what the shell says it is doing, the
  * commands on the right), the terminal right under it, and the cover over the terminal; an amber edge when synced.
  */
+/**
+ * Over the terminal being typed in: a 1 px line along its top, brightest in the middle and fading out at both ends,
+ * with a faint green fading down from it. In the green the waves of the backdrop are lit with (it follows the theme).
+ */
+class FocusFrame : public QWidget {
+public:
+    explicit FocusFrame(QWidget *parent) : QWidget(parent) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        hide();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        constexpr int lineAlpha = 140;  // the middle of the line, out of 255
+        constexpr int haze = 12;        // how far the green fades down, in px
+        constexpr int hazeAlpha = 20;
+        QPainter p(this);
+        p.setPen(Qt::NoPen);
+        QColor clear = Theme::backdropCrest;
+        clear.setAlpha(0);
+        QColor soft = Theme::backdropCrest;
+        soft.setAlpha(hazeAlpha);
+        QLinearGradient down(0, 0, 0, haze);
+        down.setColorAt(0, soft);
+        down.setColorAt(1, clear);
+        p.fillRect(QRectF(0, 0, width(), haze), down);
+        QColor strong = Theme::backdropCrest;
+        strong.setAlpha(lineAlpha);
+        QLinearGradient across(0, 0, width(), 0);
+        across.setColorAt(0, clear);
+        across.setColorAt(0.5, strong);
+        across.setColorAt(1, clear);
+        p.fillRect(QRectF(0, 0, width(), 1), across);
+    }
+};
+
 class Slot : public QWidget {
 public:
-    Slot(QWidget *view, QWidget *bar, Connecting *cover, bool synced, bool ghost) : view(view), bar(bar), cover(cover) {
+    Slot(QWidget *view, QWidget *bar, Connecting *cover, TerminalView *terminal, bool synced, bool ghost)
+        : view(view), bar(bar), cover(cover), terminal(terminal) {
         setAttribute(Qt::WA_StyledBackground);
         setObjectName("slot");
         QString bg = ghost ? "transparent" : "@terminalBg";
@@ -884,6 +923,18 @@ public:
         // The files view keeps its own sheet.
         if (qobject_cast<TerminalView *>(view)) Theme::style(view, "border: none;");
         cover->setParent(this);
+        frame = new FocusFrame(this);
+    }
+
+    /**
+     * `now` takes the keys: the line on top of this terminal if it is this one. Anything that is not a terminal
+     * (the tree, another window) leaves it where it was, on the last terminal typed in.
+     */
+    void typing(QWidget *now) {
+        if (!qobject_cast<TerminalView *>(now)) return;
+        bool on = now == terminal;
+        frame->setVisible(on);
+        if (on) frame->raise();
     }
 
 protected:
@@ -893,12 +944,17 @@ protected:
         in.setTop(in.top() + bar->sizeHint().height());
         cover->setGeometry(in);
         cover->raise();
+        // The glow on the terminal alone, not on the band above it.
+        frame->setGeometry(in);
+        frame->raise();
         if (auto *t = qobject_cast<TerminalView *>(view)) t->setScrollTop(0);
     }
 
 private:
     QWidget *view, *bar;
     Connecting *cover;
+    TerminalView *terminal;
+    FocusFrame *frame = nullptr;
 };
 }  // namespace
 
@@ -1047,6 +1103,11 @@ void ConsoleView::rebuild() {
         for (Session *p : tab->panes())
             if (p->view == focus) keys = p;
         if (!keys) keys = tab;
+        // Marked at once, even before the window has the keyboard (at launch, the first terminal).
+        QList<QWidget *> parts = body->findChildren<QWidget *>();
+        parts.append(body);
+        for (QWidget *w : parts)
+            if (auto *sl = dynamic_cast<Slot *>(w)) sl->typing(keys->view);
         QTimer::singleShot(0, keys->view, [v = QPointer<TerminalView>(keys->view)] {
             if (v) v->setFocus();
         });
@@ -1084,10 +1145,9 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
     // Its height is matched by the head over the hosts on the left (MainWindow::hostColumn).
     bar->setFixedHeight(22);
     // The band shades across like the window's backdrop behind the tabs; in ghost mode it fades into the see-through.
-    // The terminal being typed in has its band a step lighter.
-    Theme::style(bar, QString(ghost ? "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,0.08), stop:1 rgba(255,255,255,0)); }"
-                                    : "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @backdropFrom, stop:0.55 @backdropMiddle, stop:1 @backdropTo); }")
-                          + (ghost ? "" : " #terminalActions[typing=\"true\"] { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @backdropMiddle, stop:1 @backdropTo); }"));
+    // The same on every terminal: the one being typed in is marked by a line on top of the terminal (FocusFrame).
+    Theme::style(bar, ghost ? "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,0.08), stop:1 rgba(255,255,255,0)); }"
+                            : "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @backdropFrom, stop:0.55 @backdropMiddle, stop:1 @backdropTo); }");
     auto *row = new QHBoxLayout(bar);
     row->setContentsMargins(6, 2, 6, 2);
     row->setSpacing(2);
@@ -1138,20 +1198,11 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
         s->view->hide();
     }
     content->show();
-    auto *sl = new Slot(content, bar, cover, synced, ghost);
-    // It stays on the last terminal typed in while the keyboard is elsewhere (the tree, another window).
     TerminalView *view = s->view;
-    auto typing = [bar, view](QWidget *now) {
-        if (!qobject_cast<TerminalView *>(now)) return;
-        bool on = now == view;
-        if (bar->property("typing").toBool() == on) return;
-        bar->setProperty("typing", on);
-        bar->style()->unpolish(bar);
-        bar->style()->polish(bar);
-        bar->update();
-    };
-    if (view->hasFocus()) typing(view);
-    connect(qApp, &QApplication::focusChanged, bar, [typing](QWidget *, QWidget *now) { typing(now); });
+    auto *sl = new Slot(content, bar, cover, view, synced, ghost);
+    // It stays on the last terminal typed in while the keyboard is elsewhere (the tree, another window).
+    if (view->hasFocus()) sl->typing(view);
+    connect(qApp, &QApplication::focusChanged, sl, [sl](QWidget *, QWidget *now) { sl->typing(now); });
     // A menu and file drops, once per terminal: the view outlives the console.
     if (!s->view->property("wired").toBool()) {
         s->view->setProperty("wired", true);
