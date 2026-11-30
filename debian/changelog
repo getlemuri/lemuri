@@ -1,4 +1,4 @@
-lemuri (0.2.0-1) unstable; urgency=medium
+lemuri (0.1.5-1) unstable; urgency=medium
 
   * Themes: Lemuri, Night blue, Graphite and Light, changed without a restart.
   * A green line marks the terminal being typed in.

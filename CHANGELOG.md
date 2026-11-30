@@ -4,7 +4,7 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-11-30
+## [0.1.5] - 2026-11-30
 
 ### Added
 - Themes, in Settings › Appearance: Lemuri (the dark one so far), Night blue, Graphite and Light. The terminal takes
