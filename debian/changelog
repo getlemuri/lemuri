@@ -1,3 +1,12 @@
+lemuri (0.2.0-1) unstable; urgency=medium
+
+  * Themes: Lemuri, Night blue, Graphite and Light, changed without a restart.
+  * A green line marks the terminal being typed in.
+  * A shorter status bar and a new update window; no bottom panel.
+  * The .deb installs where Qt libraries have no t64 suffix.
+
+ -- Lemuri contributors <noreply@getlemuri.github.io>  Mon, 30 Nov 2026 12:00:00 +0000
+
 lemuri (0.1.4-1) unstable; urgency=medium
 
   * Builds with libvterm 0.1 (Debian 12).

@@ -43,6 +43,11 @@
     <category>System</category>
   </categories>
   <releases>
+    <release version="0.2.0" date="2026-11-30">
+      <description>
+        <p>Themes that change without a restart, a green line on the terminal being typed in, a shorter status bar and a new update window.</p>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-11-27">
       <description>
         <p>Packages for Debian 12 and 13, and Lemuri builds with the terminal library of Debian 12.</p>

@@ -4,6 +4,8 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 - Themes, in Settings › Appearance: Lemuri (the dark one so far), Night blue, Graphite and Light. The terminal takes
   the theme's colours too (on Light, a white terminal with darker ANSI colours), and so does ghost mode's see-through
@@ -11,8 +13,9 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ### Changed
 - The app icon: its tile is near black now, with a hint of green behind the lemur.
-- The band over each terminal shades across like the window behind the tabs, a little lighter on the terminal being
-  typed in, and thin lines set the host apart from the title and the title from the commands. The head over the
+- The band over each terminal shades across like the window behind the tabs, and thin lines set the host apart from
+  the title and the title from the commands. The terminal being typed in has a thin green line along its top,
+  brightest in the middle, on the first terminal already at launch and on each pane of a split tab. The head over the
   hosts on the left is as tall as the tabs and the band, so their lines meet.
 - The status bar is shorter: the number of sessions by the terminal icon, then the team and the vault as icons alone,
   green when ready or open and red when not, with the words in their tooltips.
