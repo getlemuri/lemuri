@@ -222,6 +222,10 @@ void MainWindow::prefs(const QJsonObject &ui) {
     // Closed unless opened last time.
     column->setVisible(ui["hostColumn"].toString() == "true");
     model->setTypesCommands(ui["terminalCommands"].toString() == "true");
+    // The terminal's look chosen in the settings (empty: the theme's colours, the usual font).
+    TerminalView::setLook(ui["terminalFont"].toString(), ui["terminalFontSize"].toString().toInt());
+    TerminalView::setCurrentLine(ui["terminalCurrentLine"].toString("true") != "false");
+    Theme::setTerminalColours(QColor(ui["terminalBg"].toString()), QColor(ui["terminalFg"].toString()));
     model->setRecentHosts(ui["recentHosts"].toString().split(',', Qt::SkipEmptyParts));
     QList<LaunchGroup> groups;
     for (const QJsonValue &g : QJsonDocument::fromJson(ui["launchGroups"].toString().toUtf8()).array()) {
@@ -747,15 +751,6 @@ void MainWindow::closeEvent(QCloseEvent *e) {
     qApp->quit();
 }
 
-void MainWindow::keyPressEvent(QKeyEvent *e) {
-    // F11 hides the window to the tray.
-    if (e->key() == Qt::Key_F11 && tray) {
-        hide();
-        return;
-    }
-    QWidget::keyPressEvent(e);
-}
-
 // ── Questions from the backend ──
 
 void MainWindow::ask(int ask, const QString &kind, const QJsonObject &m) {
@@ -887,6 +882,12 @@ void MainWindow::mouseMoveEvent(QMouseEvent *e) {
  * a part of the window, the window hears no more moves, so it gives the cursor back there.
  */
 bool MainWindow::eventFilter(QObject *o, QEvent *e) {
+    // F11 hides the window to the tray from wherever the focus is in it, the terminal included.
+    if (e->type() == QEvent::KeyPress && tray && o->isWidgetType() && static_cast<QWidget *>(o)->window() == this
+            && GhostWindow::isToggleKey(static_cast<QKeyEvent *>(e))) {
+        if (!static_cast<QKeyEvent *>(e)->isAutoRepeat()) hide();
+        return true;
+    }
     if (e->type() == QEvent::Enter && o != this && o->isWidgetType() && static_cast<QWidget *>(o)->window() == this
             && testAttribute(Qt::WA_SetCursor))
         unsetCursor();

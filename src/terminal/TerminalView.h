@@ -2,6 +2,7 @@
 
 #include <QFont>
 #include <QPainter>
+#include <QKeyEvent>
 #include <QWidget>
 #include <deque>
 #include <functional>
@@ -29,6 +30,14 @@ public:
     bool typesCommandsOn() const { return typesCommands; }
     /** Ghost mode: no background of its own, the window behind (black and see-through) gives it. */
     void setGhost(bool on);
+    /**
+     * The font of every terminal, from the settings: a family (empty: DejaVu Sans Mono, or the Mac's) and a size in
+     * pixels (0: 13). The open terminals take it at once, their lines and columns made again.
+     */
+    static void setLook(const QString &family, int px);
+    static constexpr int DEFAULT_PX = 13;
+    /** Whether the line being typed on is lit, as in a code editor (a setting, on unless turned off): every terminal. */
+    static void setCurrentLine(bool on);
     /** The scroll bar starts this many pixels down: the commands over the terminal sit above it. */
     void setScrollTop(int px);
     ~TerminalView() override;
@@ -46,6 +55,12 @@ public:
     void currentFolder(std::function<void(const QString &)> then);
     /** Types a command as if by hand, only if Lemuri may and the shell waits at an empty prompt. */
     bool typeCommand(const QString &command);
+    /**
+     * The server stopped answering (`on`, for `ms` already): a quiet band across the foot of the terminal says so and counts the
+     * time, as the terminal otherwise just freezes. Off again: "connected again" for a moment, then it fades; with
+     * `quietly` (the session ended) it fades without a word.
+     */
+    void setStalled(bool on, int ms = 0, bool quietly = false);
     /** A short note near the mouse, that goes by itself: why a double click did nothing. */
     void hint(const QString &text, const QPoint &global);
     /** The name under the last right click, from an ls at the current prompt, and that ls; empty if none. */
@@ -87,6 +102,12 @@ protected:
 
 private:
     void colours();
+    /** The font of setLook(), this terminal's zoom on it, and the cell it makes. */
+    void applyFont();
+    /** Ctrl+plus, Ctrl+minus, Ctrl+0: this terminal's font a pixel bigger, smaller, or back to the settings' size. */
+    bool zoomKey(QKeyEvent *e);
+    /** The lines and columns that fit, given to libvterm and the shell when they change. */
+    void fit();
     bool typesCommands = false;
     /** The folder the shell last announced; forgotten when a command is run, until the next prompt says it again. */
     QString shellFolder;
@@ -116,12 +137,21 @@ private:
     QRectF scrollTrack() const;
     QRectF thumb() const;
     void paintScrollBar(QPainter &p);
+    /** The note of setStalled: where it goes (empty if none), and drawing it. */
+    QRect stallRect() const;
+    void paintStall(QPainter &p);
+    /** When the server stopped answering (ms of the steady clock), 0 if it answers; when it came back, 0 if not. */
+    qint64 stalledSince = 0, backSince = 0;
+    /** The note's opacity, faded in and out, and the timer that redraws it (the dot breathes, the time counts). */
+    double stallOpacity = 0;
+    QTimer *stallTick = nullptr;
     void scrollTo(double y);
 
     VTerm *vt;
     VTermScreen *screen;
     QFont font;
     int cellW = 8, cellH = 16, ascent = 12;
+    int zoom = 0;  // pixels over or under the settings' size, for this terminal only
     int rows = 24, cols = 80;
     VTermPos cursor{0, 0};
     bool cursorShown = true;

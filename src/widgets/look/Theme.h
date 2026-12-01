@@ -30,6 +30,11 @@ void apply(const QString &id);
  * style(), then what follow() asked for, then every widget painted again.
  */
 void change(const QString &id);
+/**
+ * The terminal's own background and text, chosen in the settings, over the theme's: an invalid colour leaves the
+ * theme's. At once, as a change of theme, and kept across the changes.
+ */
+void setTerminalColours(const QColor &bg, const QColor &fg);
 /** The application's palette in the colours of the theme. */
 QPalette palette();
 /** Sets a style sheet with @names on a widget (or, null, on the application), set again at each change. */

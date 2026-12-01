@@ -1,4 +1,5 @@
 #include "terminal/TerminalView.h"
+#include "app/tools/Texts.h"
 #include "widgets/look/Theme.h"
 
 #include <QApplication>
@@ -7,6 +8,7 @@
 #include <QFontMetrics>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QRegularExpression>
@@ -15,6 +17,7 @@
 #include <QUrl>
 #include <QPainter>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 constexpr int MAX_SCROLLBACK = 5000;
@@ -24,6 +27,13 @@ constexpr int PAD_X = 6, PAD_Y = 4, PAD_BOTTOM = 2, SCROLL_BAR = 12;
 const QColor &BACKGROUND = Theme::terminalBg;
 const QColor &FOREGROUND = Theme::terminalFg;
 const QColor &SELECTION = Theme::terminalSelection;
+// The font of setLook(), and the terminals that take it at once.
+QString lookFamily;
+int lookPx = TerminalView::DEFAULT_PX;
+bool currentLine = true;
+QList<TerminalView *> terminals;
+// The sizes a terminal's zoom stays between.
+constexpr int MIN_PX = 6, MAX_PX = 48;
 const QString MARK = QStringLiteral("\x1b]777;lemuri\x07");
 const QString DIR = QStringLiteral("\x1b]777;lemuri-pwd;");
 // A prompt line ("user@host:~$ command"), an ls command, and the "cd x && " a double click types.
@@ -61,18 +71,8 @@ TerminalView::TerminalView(QWidget *parent) : QWidget(parent) {
     setAcceptDrops(true);
     setMouseTracking(true);
 
-    // DejaVu Sans Mono; on a Mac (no DejaVu) the fonts of its Terminal.
-    font.setFamilies({"DejaVu Sans Mono", "Menlo", "SF Mono", "Monaco"});
-    font.setStyleHint(QFont::Monospace);
-    font.setFixedPitch(true);
-    font.setPixelSize(13);
-    QFontMetrics fm(font);
-    cellW = fm.horizontalAdvance(QLatin1Char('M'));
-    cellH = fm.height();
-    ascent = fm.ascent();
-    // Cells are whole pixels, glyphs are not (7.8 px at 13 px): without this a run of text comes out shorter than its
-    // cells, leaving gaps between coloured parts and drifting away from the cursor along the line.
-    font.setLetterSpacing(QFont::AbsoluteSpacing, cellW - QFontMetricsF(font).horizontalAdvance(QLatin1Char('M')));
+    applyFont();
+    terminals.append(this);
 
     vt = vterm_new(rows, cols);
     vterm_set_utf8(vt, 1);
@@ -122,7 +122,44 @@ void TerminalView::colours() {
 }
 
 TerminalView::~TerminalView() {
+    terminals.removeOne(this);
     vterm_free(vt);
+}
+
+void TerminalView::setLook(const QString &family, int px) {
+    px = px > 0 ? px : DEFAULT_PX;
+    if (family == lookFamily && px == lookPx) return;
+    lookFamily = family;
+    lookPx = px;
+    for (TerminalView *t : std::as_const(terminals)) {
+        t->applyFont();
+        t->fit();
+        t->update();
+    }
+}
+
+void TerminalView::setCurrentLine(bool on) {
+    if (on == currentLine) return;
+    currentLine = on;
+    for (TerminalView *t : std::as_const(terminals)) t->update();
+}
+
+void TerminalView::applyFont() {
+    // The chosen family first; DejaVu Sans Mono, or on a Mac (no DejaVu) the fonts of its Terminal, if it is missing.
+    QStringList families{"DejaVu Sans Mono", "Menlo", "SF Mono", "Monaco"};
+    if (!lookFamily.isEmpty()) families.prepend(lookFamily);
+    font = QFont();
+    font.setFamilies(families);
+    font.setStyleHint(QFont::Monospace);
+    font.setFixedPitch(true);
+    font.setPixelSize(std::clamp(lookPx + zoom, MIN_PX, MAX_PX));
+    QFontMetrics fm(font);
+    cellW = std::max(1, fm.horizontalAdvance(QLatin1Char('M')));
+    cellH = std::max(1, fm.height());
+    ascent = fm.ascent();
+    // Cells are whole pixels, glyphs are not (7.8 px at 13 px): without this a run of text comes out shorter than its
+    // cells, leaving gaps between coloured parts and drifting away from the cursor along the line.
+    font.setLetterSpacing(QFont::AbsoluteSpacing, cellW - QFontMetricsF(font).horizontalAdvance(QLatin1Char('M')));
 }
 
 /**
@@ -273,6 +310,14 @@ void TerminalView::paintEvent(QPaintEvent *) {
     Point a = std::min(selStart, selEnd), b = std::max(selStart, selEnd);
     bool anySelection = !(a == b);
     int top = firstShownLine();
+    // The line being typed on, as in a code editor: a faint band across, in the terminal with the keyboard only.
+    // Not in full-screen programs (vim, htop...), which draw their own.
+    int cursorRow = int(scrollback.size()) + cursor.row - top;
+    if (currentLine && hasFocus() && cursorShown && !altScreen && cursorRow >= 0 && cursorRow < rows) {
+        QColor band = FOREGROUND;
+        band.setAlpha(Theme::light() ? 34 : 28);
+        p.fillRect(QRect(0, PAD_Y + cursorRow * cellH, width() - SCROLL_BAR, cellH), band);
+    }
 
     for (int r = 0; r < rows; r++) {
         int line = top + r;
@@ -318,7 +363,6 @@ void TerminalView::paintEvent(QPaintEvent *) {
     }
 
     // The cursor: a block, hollow when another window has the keyboard.
-    int cursorRow = int(scrollback.size()) + cursor.row - top;
     if (cursorShown && cursorRow >= 0 && cursorRow < rows) {
         QRect c(PAD_X + cursor.col * cellW, PAD_Y + cursorRow * cellH, cellW, cellH);
         if (hasFocus()) {
@@ -340,6 +384,100 @@ void TerminalView::paintEvent(QPaintEvent *) {
         p.fillRect(QRect(PAD_X + hover.from * cellW, y, (hover.to - hover.from) * cellW, 1), FOREGROUND);
     }
     paintScrollBar(p);
+    paintStall(p);
+}
+
+namespace {
+qint64 nowMs() {
+    static QElapsedTimer clock = [] {
+        QElapsedTimer t;
+        t.start();
+        return t;
+    }();
+    return clock.elapsed() + 1;  // never 0, which means "not set"
+}
+constexpr int STALL_FADE_MS = 260, STALL_BACK_MS = 2600;
+}  // namespace
+
+void TerminalView::setStalled(bool on, int ms, bool quietly) {
+    if (on) {
+        if (!stalledSince) stalledSince = nowMs() - std::max(ms, 0);
+        backSince = 0;
+    } else {
+        if (!stalledSince && !backSince) return;
+        stalledSince = 0;
+        backSince = quietly ? 0 : nowMs();
+    }
+    if (!stallTick) {
+        stallTick = new QTimer(this);
+        // Smooth enough for a slow breath and a fade, and only the note is drawn again.
+        stallTick->setInterval(40);
+        connect(stallTick, &QTimer::timeout, this, [this] {
+            QRect before = stallRect();
+            qint64 now = nowMs();
+            bool shown = stalledSince || (backSince && now - backSince < STALL_BACK_MS);
+            double step = 40.0 / STALL_FADE_MS;
+            stallOpacity = shown ? std::min(1.0, stallOpacity + step) : std::max(0.0, stallOpacity - step);
+            if (backSince && now - backSince >= STALL_BACK_MS + STALL_FADE_MS) backSince = 0;
+            update(before.united(stallRect()).adjusted(-2, -2, 2, 2));
+            if (!shown && stallOpacity <= 0) stallTick->stop();
+        });
+    }
+    stallTick->start();
+}
+
+QRect TerminalView::stallRect() const {
+    if (stallOpacity <= 0 && !stalledSince && !backSince) return {};
+    // A band across the foot of the terminal, over its last line while it shows.
+    constexpr int h = 26;
+    return QRect(0, height() - h, width(), h);
+}
+
+void TerminalView::paintStall(QPainter &p) {
+    QRect r = stallRect();
+    if (r.isEmpty() || stallOpacity <= 0) return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setOpacity(stallOpacity);
+    QColor fill = Theme::tip;
+    fill.setAlpha(242);
+    p.fillRect(r, fill);
+
+    qint64 now = nowMs();
+    bool back = backSince && !stalledSince;
+    // Amber while waiting, breathing slowly (the line along the top and the dot); green and still once it is back.
+    QColor tone = back ? Theme::ok : Theme::amber;
+    if (!back) tone.setAlphaF(0.45 + 0.55 * (0.5 + 0.5 * std::cos(double(now % 1800) / 1800.0 * 2 * 3.14159265358979)));
+    QColor hairline = tone;
+    hairline.setAlphaF(tone.alphaF() * 0.7);
+    p.fillRect(QRect(r.left(), r.top(), r.width(), 1), hairline);
+    p.setPen(Qt::NoPen);
+    p.setBrush(tone);
+    p.drawEllipse(QPointF(r.left() + PAD_X + 6, r.center().y() + 0.5), 3.5, 3.5);
+
+    QFont f = QApplication::font();
+    f.setPixelSize(12);
+    QFontMetrics m(f);
+    p.setFont(f);
+    p.setPen(Theme::tipText);
+    int x = r.left() + PAD_X + 18;
+    QRect text(x, r.top() + 1, r.right() - x - 10, r.height() - 1);
+    if (back) {
+        p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, T("terminal.stall.back"));
+    } else {
+        qint64 s = std::max<qint64>(0, (now - stalledSince) / 1000);
+        QString time = QString("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
+        QString title = T("terminal.stall.title", time);
+        p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, title);
+        // The explanation after it, fainter, where there is room; its place fixed, so it does not move as the seconds go by.
+        int at = m.horizontalAdvance(T("terminal.stall.title", "00:00")) + 18;
+        if (at < text.width()) {
+            QRect note = text.adjusted(at, 0, 0, 0);
+            p.setPen(Theme::faint);
+            p.drawText(note, Qt::AlignLeft | Qt::AlignVCenter, m.elidedText(T("terminal.stall.note"), Qt::ElideRight, note.width()));
+        }
+    }
+    p.restore();
 }
 
 QRectF TerminalView::thumb() const {
@@ -351,17 +489,16 @@ QRectF TerminalView::thumb() const {
 }
 
 void TerminalView::paintScrollBar(QPainter &p) {
-    // Part of the terminal: nothing while there is nothing to scroll back to; otherwise a thin, faint line at the
-    // right edge, wider and brighter under the mouse or while dragged.
+    // Part of the terminal: nothing while there is nothing to scroll back to; otherwise a rounded bar at the right
+    // edge, always as wide and bright as when it is grabbed.
     if (scrollback.empty()) return;
     QRectF whole = thumb();
-    bool lit = dragging || whole.contains(mapFromGlobal(QCursor::pos()));
-    double w = lit ? 7 : 3;
+    constexpr double w = 7;
     QRectF t(whole.right() - 2 - w, whole.top() + 2, w, whole.height() - 4);
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
     QColor thumb = FOREGROUND;
-    thumb.setAlpha(lit ? 80 : 34);
+    thumb.setAlpha(80);
     p.setBrush(thumb);
     p.drawRoundedRect(t, w / 2, w / 2);
 }
@@ -380,6 +517,10 @@ void TerminalView::scrollTo(double y) {
 }
 
 void TerminalView::resizeEvent(QResizeEvent *) {
+    fit();
+}
+
+void TerminalView::fit() {
     int c = std::max(2, (width() - PAD_X - SCROLL_BAR) / cellW);
     int r = std::max(1, (height() - PAD_Y - PAD_BOTTOM) / cellH);
     if (c == cols && r == rows) return;
@@ -393,7 +534,28 @@ void TerminalView::resizeEvent(QResizeEvent *) {
 
 // ── Keyboard ──
 
+bool TerminalView::zoomKey(QKeyEvent *e) {
+    // Ctrl (Cmd on a Mac), with or without Shift: "+" is Shift+= on many keyboards, a key of its own on others.
+    // Ctrl+_ (Shift with the minus) is left to the shell: it is undo in bash.
+    Qt::KeyboardModifiers m = e->modifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier);
+    if (m != Qt::ControlModifier) return false;
+    int px = std::clamp(lookPx + zoom, MIN_PX, MAX_PX), was = zoom;
+    switch (e->key()) {
+        case Qt::Key_Plus: case Qt::Key_Equal: zoom = std::min(MAX_PX, px + 1) - lookPx; break;
+        case Qt::Key_Minus: zoom = std::max(MIN_PX, px - 1) - lookPx; break;
+        case Qt::Key_0: zoom = 0; break;
+        default: return false;
+    }
+    if (zoom != was) {
+        applyFont();
+        fit();
+        update();
+    }
+    return true;
+}
+
 void TerminalView::keyPressEvent(QKeyEvent *e) {
+    if (zoomKey(e)) return;
     Qt::KeyboardModifiers m = e->modifiers();
 #ifdef Q_OS_MACOS
     if (m & Qt::ControlModifier) {
@@ -499,13 +661,16 @@ void TerminalView::mouseMoveEvent(QMouseEvent *e) {
     if (dragging) { scrollTo(e->pos().y()); return; }
     if (!(e->buttons() & Qt::LeftButton)) {
         // The names of an ls are underlined under the mouse, with a hand: a double click opens them.
+        // On the scroll bar the hand too: it is clicked and dragged, not selected.
+        bool onBar = e->pos().x() >= width() - SCROLL_BAR && e->pos().y() >= scrollTop;
         NameHit h = typesCommands && e->pos().x() < width() - SCROLL_BAR ? nameAt(pointAt(e->pos())) : NameHit{};
         if (h.line >= 0 && !shellReady(h.line)) h = NameHit{};
         if (h.line != hover.line || h.from != hover.from) {
             hover = h;
-            setCursor(h.line >= 0 ? Qt::PointingHandCursor : Qt::IBeamCursor);
             update();
         }
+        Qt::CursorShape shape = onBar || h.line >= 0 ? Qt::PointingHandCursor : Qt::IBeamCursor;
+        if (QWidget::cursor().shape() != shape) setCursor(shape);
     }
     if (!selecting) return;
     selEnd = pointAt(e->pos());

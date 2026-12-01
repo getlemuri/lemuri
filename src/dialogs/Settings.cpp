@@ -14,11 +14,13 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDate>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
+#include <QFontComboBox>
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -35,6 +37,7 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QTextCursor>
@@ -549,6 +552,26 @@ QWidget *line(const QList<QWidget *> &buttons) {
     return w;
 }
 
+/**
+ * Labelled fields, one under the other: the labels in a column of their own, the fields lined up after them, the
+ * same in every group of a page. An empty label: the field alone, still in the fields' column.
+ */
+QWidget *form(const QList<QPair<QString, QWidget *>> &rows) {
+    constexpr int LABELS = 120;
+    auto *w = new QWidget;
+    auto *g = new QGridLayout(w);
+    g->setContentsMargins(0, 0, 0, 0);
+    g->setHorizontalSpacing(12);
+    g->setVerticalSpacing(8);
+    g->setColumnMinimumWidth(0, LABELS);
+    g->setColumnStretch(2, 1);
+    for (int r = 0; r < rows.size(); r++) {
+        if (!rows[r].first.isEmpty()) g->addWidget(new QLabel(rows[r].first), r, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(rows[r].second, r, 1, Qt::AlignLeft | Qt::AlignVCenter);
+    }
+    return w;
+}
+
 QWidget *page(const QList<QWidget *> &groups) {
     auto *p = new QWidget;
     auto *col = new QVBoxLayout(p);
@@ -567,13 +590,41 @@ struct Choices {
     QCheckBox *splash = nullptr, *types = nullptr, *lan = nullptr, *carrierGrade = nullptr, *automatic = nullptr;
     /** Only on GNOME with the installed app (Dock::available). */
     QCheckBox *dock = nullptr;
+    /** The terminal's look: its font and size, its background and text (invalid: the theme's). */
+    QFontComboBox *font = nullptr;
+    QSpinBox *size = nullptr;
+    QPushButton *bg = nullptr, *fg = nullptr;
+    QCheckBox *currentLine = nullptr;
+    std::shared_ptr<QColor> bgColour = std::make_shared<QColor>(), fgColour = std::make_shared<QColor>();
     static inline const QStringList CODES{"auto", "en", "it"};
     static inline const QList<int> PROBE_MINUTES{5, 15, 0};
 
     /** All of them in one string: Apply is on only if it differs from the one saved. */
     QString state() const {
         return QString("%1|%2|%3|%4|%5|%6|%7|%8").arg(theme->currentIndex()).arg(language->currentIndex()).arg(probe->currentIndex()).arg(types->isChecked())
-                .arg(lan->isChecked()).arg(automatic->isChecked()).arg(splash->isChecked()).arg(carrierGrade->isChecked()) + (dock && dock->isChecked() ? "|dock" : "");
+                .arg(lan->isChecked()).arg(automatic->isChecked()).arg(splash->isChecked()).arg(carrierGrade->isChecked()) + (dock && dock->isChecked() ? "|dock" : "")
+                + QString("|%1|%2|%3|%4").arg(font->currentFont().family()).arg(size->value()).arg(colourName(*bgColour), colourName(*fgColour))
+                + (currentLine->isChecked() ? "|line" : "");
+    }
+    /** A colour as saved: #rrggbb, or empty for the theme's. */
+    static QString colourName(const QColor &c) { return c.isValid() ? c.name() : QString(); }
+    /** A colour button: a swatch and its #rrggbb, or "Theme" when it is the theme's. */
+    static void showColour(QPushButton *b, const QColor &c) {
+        if (!c.isValid()) {
+            b->setIcon(QIcon());
+            b->setText(T("settings.terminalThemeColour"));
+            return;
+        }
+        QPixmap swatch(14, 14);
+        swatch.fill(Qt::transparent);
+        QPainter p(&swatch);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QColor(128, 128, 128));
+        p.setBrush(c);
+        p.drawRoundedRect(QRectF(0.5, 0.5, 13, 13), 3, 3);
+        p.end();
+        b->setIcon(QIcon(swatch));
+        b->setText(c.name());
     }
 };
 
@@ -587,11 +638,13 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
     c.theme = new QComboBox;
     for (const Theme::Choice &t : Theme::choices()) c.theme->addItem(T(t.name), QString(t.id));
     c.theme->setCurrentIndex(std::max(0, c.theme->findData(Theme::current())));
-    auto *themeRow = line({new QLabel(T("settings.theme")), c.theme});
+    // Lists and buttons of one width, so the page reads as one column.
+    constexpr int FIELD = 240;
+    c.theme->setMinimumWidth(FIELD);
     c.language = new QComboBox;
     c.language->addItems({T("menu.language.auto"), "English", "Italiano"});
     c.language->setCurrentIndex(std::max(0, int(Choices::CODES.indexOf(ui["language"].toString("auto")))));
-    auto *languageRow = line({new QLabel(T("settings.language")), c.language});
+    c.language->setMinimumWidth(FIELD);
     c.splash = new QCheckBox(T("menu.splash"));
     c.splash->setChecked(ui["splash"].toString("true") != "false");
     QList<QWidget *> window{c.splash};
@@ -600,8 +653,54 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
         c.dock->setChecked(Dock::pinned());
         window << c.dock << note(T("settings.dock.note"));
     }
-    return page({group(T("settings.theme"), {themeRow}),
-                 group(T("settings.language"), {languageRow, note(T("settings.afterRestart"))}), group(T("settings.window"), window)});
+    // The terminal: a fixed-width font, its size, and colours over the theme's.
+    c.font = new QFontComboBox;
+    c.font->setFontFilters(QFontComboBox::MonospacedFonts);
+    c.font->setCurrentFont(QFont(ui["terminalFont"].toString("DejaVu Sans Mono")));
+    c.font->setMinimumWidth(FIELD);
+    c.size = new QSpinBox;
+    c.size->setRange(8, 32);
+    c.size->setSuffix(" px");
+    c.size->setValue(ui["terminalFontSize"].toString().toInt() > 0 ? ui["terminalFontSize"].toString().toInt() : TerminalView::DEFAULT_PX);
+    *c.bgColour = QColor(ui["terminalBg"].toString());
+    *c.fgColour = QColor(ui["terminalFg"].toString());
+    c.bg = new QPushButton;
+    c.fg = new QPushButton;
+    Choices::showColour(c.bg, *c.bgColour);
+    Choices::showColour(c.fg, *c.fgColour);
+    for (QPushButton *b : {c.bg, c.fg}) b->setMinimumWidth(120);
+    QPushButton *themeColours = new QPushButton(T("settings.terminalThemeColours"));
+    c.currentLine = new QCheckBox(T("settings.terminalCurrentLine"));
+    c.currentLine->setChecked(ui["terminalCurrentLine"].toString("true") != "false");
+    // The picker starts from the colour in use: the chosen one, or the theme's.
+    auto pick = [](QPushButton *b, std::shared_ptr<QColor> colour, const QColor &theme, const QString &title) {
+        QObject::connect(b, &QPushButton::clicked, b, [=] {
+            QColor chosen = QColorDialog::getColor(colour->isValid() ? *colour : theme, b->window(), title);
+            if (!chosen.isValid()) return;
+            *colour = chosen;
+            Choices::showColour(b, chosen);
+            emit b->toggled(false);  // tells the buttons row that something changed
+        });
+    };
+    pick(c.bg, c.bgColour, Theme::terminalBg, T("settings.terminalBg"));
+    pick(c.fg, c.fgColour, Theme::terminalFg, T("settings.terminalFg"));
+    QObject::connect(themeColours, &QPushButton::clicked, themeColours, [=, &c] {
+        *c.bgColour = QColor();
+        *c.fgColour = QColor();
+        Choices::showColour(c.bg, QColor());
+        Choices::showColour(c.fg, QColor());
+        emit c.bg->toggled(false);
+    });
+    QWidget *terminal = form({{T("settings.terminalFont"), c.font},
+                              {T("settings.terminalSize"), c.size},
+                              {T("settings.terminalBg"), c.bg},
+                              {T("settings.terminalFg"), line({c.fg, themeColours})},
+                              {QString(), c.currentLine}});
+    // The theme changes at once, the language at the next start: said beside it.
+    QWidget *look = form({{T("settings.theme"), c.theme}, {T("settings.language"), line({c.language, Ui::faint(T("settings.afterRestart"))})}});
+    return page({group(T("settings.interface"), {look}),
+                 group(T("settings.terminalLook"), {terminal, note(T("settings.terminalLook.note"))}),
+                 group(T("settings.window"), window)});
 }
 
 /** The vault's state, and its buttons, which act at once. */
@@ -787,17 +886,28 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
     QObject::connect(c.language, &QComboBox::currentIndexChanged, &d, compare);
     QObject::connect(c.theme, &QComboBox::currentIndexChanged, &d, compare);
     QObject::connect(c.probe, &QComboBox::currentIndexChanged, &d, compare);
-    for (QCheckBox *box : {c.types, c.lan, c.automatic, c.splash, c.carrierGrade, c.dock})
+    for (QCheckBox *box : {c.types, c.lan, c.automatic, c.splash, c.carrierGrade, c.dock, c.currentLine})
         if (box) QObject::connect(box, &QCheckBox::toggled, &d, compare);
+    QObject::connect(c.font, &QFontComboBox::currentFontChanged, &d, compare);
+    QObject::connect(c.size, &QSpinBox::valueChanged, &d, compare);
+    for (QPushButton *b : {c.bg, c.fg}) QObject::connect(b, &QPushButton::toggled, &d, compare);
     compare();
     auto save = [=] {
         model->request("prefs.put", {{"node", "ui"}, {"values", QJsonObject{{"language", Choices::CODES[c.language->currentIndex()]},
                                                                             {"terminalCommands", c.types->isChecked() ? "true" : "false"},
                                                                             {"splash", c.splash->isChecked() ? "true" : "false"},
-                                                                            {"theme", c.theme->currentData().toString()}}}});
+                                                                            {"theme", c.theme->currentData().toString()},
+                                                                            {"terminalFont", c.font->currentFont().family()},
+                                                                            {"terminalFontSize", QString::number(c.size->value())},
+                                                                            {"terminalBg", Choices::colourName(*c.bgColour)},
+                                                                            {"terminalFg", Choices::colourName(*c.fgColour)},
+                                                                            {"terminalCurrentLine", c.currentLine->isChecked() ? "true" : "false"}}}});
         Splash::remember(c.splash->isChecked());
         Theme::remember(c.theme->currentData().toString());
         Theme::change(c.theme->currentData().toString());
+        Theme::setTerminalColours(*c.bgColour, *c.fgColour);
+        TerminalView::setLook(c.font->currentFont().family(), c.size->value());
+        TerminalView::setCurrentLine(c.currentLine->isChecked());
         model->setTypesCommands(c.types->isChecked());
         model->request("monitor.probeMinutes", {{"minutes", Choices::PROBE_MINUTES[c.probe->currentIndex()]}});
         if (c.lan->isChecked() != model->lanOn()) model->request("lan.on", {{"on", c.lan->isChecked()}});

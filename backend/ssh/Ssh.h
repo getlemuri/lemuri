@@ -155,6 +155,19 @@ private:
 namespace Ssh {
 /** Once, at startup. */
 void init();
+/**
+ * What the system knows of a TCP connection's way out: whether sent bytes wait for the other side's
+ * acknowledgement, and whether it is retrying them in vain (Linux: three timeouts in a row, a few seconds).
+ */
+struct Wire {
+    bool waiting = false;
+    bool retrying = false;
+    /** Milliseconds since the last acknowledgement, if the system says (Linux); -1 if not. */
+    int sinceAck = -1;
+    /** Bytes received so far, where the system has no retry count (macOS): no progress means no answer. */
+    quint64 received = 0;
+};
+Wire wire(int fd);
 /** Whether the ssh-agent holds a key that wants a touch ("sk-" types); true if the agent does not answer. */
 bool agentHoldsSecurityKeys();
 /** The key types in the agent's answer to SSH_AGENTC_REQUEST_IDENTITIES (the message, without its length). */

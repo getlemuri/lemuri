@@ -163,7 +163,10 @@ void Model::request(const QObject *owner, const QString &op, const QJsonObject &
 }
 
 void Model::onEvent(const QString &name, const QJsonObject &m) {
-    if (name == "hosts") {
+    if (name == "stall") {
+        Session *s = byBackend(m["session"].toString());
+        if (s && s->view) s->view->setStalled(m["stalled"].toBool(), m["ms"].toInt());
+    } else if (name == "hosts") {
         showHosts(m);
     } else if (name == "metrics") {
         d.metrics.insert(m["host"].toString(), m["result"].toObject());
@@ -384,6 +387,8 @@ void Model::onState(Session *s, Session::State state, const QString &message) {
     State before = s->state;
     if (state == State::Error) s->error = message;
     s->state = state;
+    // Ended: the note about a server not answering goes with it, without a "connected again".
+    if ((state == State::Closed || state == State::Error) && s->view) s->view->setStalled(false, 0, true);
     emit sessionChanged(s);
     // Only the first report of the end.
     if (state != State::Closed || before == State::Closed) return;

@@ -41,7 +41,6 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *) override;
-    void keyPressEvent(QKeyEvent *) override;
     void paintEvent(QPaintEvent *) override;
     void changeEvent(QEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;

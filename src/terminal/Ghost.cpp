@@ -370,6 +370,11 @@ bool GhostWindow::eventFilter(QObject *o, QEvent *e) {
     auto *w = qobject_cast<QWidget *>(o);
     if (!w || w->window() != this) return false;
     auto t = e->type();
+    // F11 hides the ghost from wherever the focus is in it: before the terminal, which would send it to the server.
+    if (t == QEvent::KeyPress && isToggleKey(static_cast<QKeyEvent *>(e))) {
+        if (!static_cast<QKeyEvent *>(e)->isAutoRepeat()) toggle();
+        return true;
+    }
     if (t != QEvent::MouseButtonPress && t != QEvent::MouseButtonDblClick && t != QEvent::MouseMove && t != QEvent::MouseButtonRelease)
         return false;
     auto *m = static_cast<QMouseEvent *>(e);
@@ -443,14 +448,6 @@ void GhostWindow::unstick(const QPoint &global, const QPoint &at) {
     g.moveTo(global.x() - int(fx * g.width()), global.y() - std::min(at.y(), g.height() / 2));
     setGeometry(g);
     floating = g;
-}
-
-void GhostWindow::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_F11) {
-        toggle();
-        return;
-    }
-    QWidget::keyPressEvent(e);
 }
 
 /** Closing it from the keyboard (Alt+F4) brings back the normal window instead of losing the sessions. */

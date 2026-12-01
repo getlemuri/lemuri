@@ -3,6 +3,7 @@
 #include <QPointer>
 #include <QRect>
 #include <QTimer>
+#include <QKeyEvent>
 #include <QWidget>
 
 class Actions;
@@ -31,6 +32,10 @@ public:
     /** F11 or the tray: hides a visible ghost, brings back a hidden one. */
     void toggle();
     void restore();
+    /** The show/hide key inside Lemuri: F11 alone (with Ctrl, Alt or Shift it goes on to the terminal). */
+    static bool isToggleKey(const QKeyEvent *e) {
+        return e->key() == Qt::Key_F11 && !(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier | Qt::MetaModifier));
+    }
     /** The status bar lent by the main window, to give it back. */
     QWidget *statusBar() const { return status; }
 
@@ -40,7 +45,6 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent *) override;
-    void keyPressEvent(QKeyEvent *) override;
     void closeEvent(QCloseEvent *) override;
     void resizeEvent(QResizeEvent *) override;
     bool eventFilter(QObject *, QEvent *) override;

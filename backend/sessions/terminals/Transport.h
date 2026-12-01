@@ -21,6 +21,11 @@ public:
     virtual ~Transport() = default;
     std::function<void(const QString &)> onData = [](const QString &) {};
     std::function<void(State state, const QString &message)> onState = [](State, const QString &) {};
+    /**
+     * The server stopped acknowledging what is sent (a network or a VPN gone): `stalled` with the milliseconds it
+     * has been so; false once it answers again. Only on a change, from the transport's threads.
+     */
+    std::function<void(bool stalled, int ms)> onStall = [](bool, int) {};
     virtual void launch(ThreadGroup &threads, int columns, int lines) = 0;
     virtual void send(const QByteArray &bytes) = 0;
     virtual void resize(int columns, int lines) = 0;

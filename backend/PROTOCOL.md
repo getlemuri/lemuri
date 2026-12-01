@@ -96,6 +96,8 @@ Event `metrics {host, result: MetricsResult}`.
 | `session.disconnectHost` | `host` | |
 
 Events `data {session, data}`, `state {session, state: CONNECTING|CONNECTED|CLOSED|ERROR, message}`.
+Event `stall {session, stalled, ms}` for an SSH shell whose server stopped acknowledging what is sent (a network or
+VPN gone): `stalled: true` with how long it has been so, `false` once it answers again (or the shell ends).
 Tabs, splits and the local shell that replaces an SSH shell ended with `exit` are the frontend's.
 
 ## Transfers (SFTP on a session's connection)

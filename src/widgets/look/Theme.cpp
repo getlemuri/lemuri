@@ -351,6 +351,30 @@ bool isLight = false;
 constexpr const char *SHEET = "lemuriThemeSheet";
 QString appSheet;
 std::vector<std::pair<QPointer<QObject>, std::function<void()>>> followers;
+/** The user's terminal colours (setTerminalColours); invalid: the theme's. */
+QColor userTerminalBg, userTerminalFg;
+
+/** The theme's terminal colours, then the user's over them. */
+void userTerminal() {
+    if (userTerminalBg.isValid()) terminalBg = userTerminalBg;
+    if (userTerminalFg.isValid()) terminalFg = userTerminalFg;
+}
+
+/** Everything painted with the colours again: the palette, the style sheets, the followers, every widget. */
+void refresh() {
+    qApp->setPalette(palette());
+    if (!appSheet.isEmpty()) qApp->setStyleSheet(css(appSheet));
+    const QList<QWidget *> widgets = QApplication::allWidgets();
+    for (QWidget *w : widgets) {
+        QVariant sheet = w->property(SHEET);
+        if (sheet.isValid()) w->setStyleSheet(css(sheet.toString()));
+    }
+    // A follower may make widgets or followers of its own: the list as it is now.
+    auto now = followers;
+    for (auto &[context, f] : now)
+        if (context) f();
+    for (QWidget *w : QApplication::allWidgets()) w->update();
+}
 
 /** The first theme's colours, as the app started with them: a change starts again from these. */
 struct First {
@@ -390,25 +414,23 @@ void apply(const QString &id) {
         for (int i = 0; i < p.terminal.size() && i < 16; i++) terminalPalette[i] = p.terminal[i];
         active = p.id;
         isLight = p.light;
-        return;
+        break;
     }
+    userTerminal();
 }
 
 void change(const QString &id) {
     if (id == active) return;
     apply(id);
-    qApp->setPalette(palette());
-    if (!appSheet.isEmpty()) qApp->setStyleSheet(css(appSheet));
-    const QList<QWidget *> widgets = QApplication::allWidgets();
-    for (QWidget *w : widgets) {
-        QVariant sheet = w->property(SHEET);
-        if (sheet.isValid()) w->setStyleSheet(css(sheet.toString()));
-    }
-    // A follower may make widgets or followers of its own: the list as it is now.
-    auto now = followers;
-    for (auto &[context, f] : now)
-        if (context) f();
-    for (QWidget *w : QApplication::allWidgets()) w->update();
+    refresh();
+}
+
+void setTerminalColours(const QColor &bg, const QColor &fg) {
+    if (bg == userTerminalBg && fg == userTerminalFg) return;
+    userTerminalBg = bg;
+    userTerminalFg = fg;
+    apply(active);
+    refresh();
 }
 
 QPalette palette() {

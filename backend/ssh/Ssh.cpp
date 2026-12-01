@@ -16,11 +16,14 @@
 #include <QRegularExpression>
 #include <QStringDecoder>
 #include <QStringList>
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <libssh/libssh.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -552,6 +555,28 @@ void SshConnection::disconnect() {
     through.clear();
 }
 
+Ssh::Wire Ssh::wire(int fd) {
+    Wire w;
+    if (fd < 0) return w;
+#if defined(TCP_INFO) && defined(__linux__)
+    tcp_info t{};
+    socklen_t len = sizeof t;
+    if (::getsockopt(fd, IPPROTO_TCP, TCP_INFO, &t, &len) != 0) return w;
+    w.waiting = t.tcpi_unacked > 0;
+    // Consecutive retransmission timeouts, back to 0 at the first acknowledgement: 200 ms, 400, 800... three of them
+    // are a few seconds of nothing, more than any slow link takes.
+    w.retrying = w.waiting && t.tcpi_retransmits >= 3;
+    w.sinceAck = int(t.tcpi_last_ack_recv);
+#elif defined(TCP_CONNECTION_INFO)
+    tcp_connection_info t{};
+    socklen_t len = sizeof t;
+    if (::getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &t, &len) != 0) return w;
+    w.waiting = t.tcpi_snd_sbbytes > 0;
+    w.received = t.tcpi_rxbytes;
+#endif
+    return w;
+}
+
 bool SshConnection::alive() {
     std::lock_guard<std::mutex> l(io);
     return session && ssh_is_connected(session);
@@ -905,8 +930,14 @@ void SshShell::loop(ssh_channel channel) {
     auto lastActivity = Clock::now();
     bool ended = false;
     QString failed;
+    // The TCP connection that leaves the computer: through jump hosts, the first hop's (c's own is a local pair).
+    int wireFd = c->through.isEmpty() ? c->socket() : c->through.first()->socket();
+    bool stalled = false, watching = false;
+    Clock::time_point waitingSince{};
+    quint64 receivedThen = 0;
     while (!closed) {
-        int timeout = c->users > 0 ? 20 : 15000;
+        // Something sent and not acknowledged yet: looked at every second, so that a stall shows soon.
+        int timeout = c->users > 0 ? 20 : (watching || stalled) ? 1000 : 15000;
         pollfd p[2] = {{c->socket(), POLLIN, 0}, {wakeFds[0], POLLIN, 0}};
         ::poll(p, 2, timeout);
         if (p[1].revents & POLLIN) {
@@ -960,7 +991,27 @@ void SshShell::loop(ssh_channel channel) {
             ssh_send_ignore(c->session, "");
             lastActivity = Clock::now();
         }
+        // A server that no longer acknowledges anything (the VPN it is reached through gone, the network down): the
+        // terminal says so instead of just freezing. TCP keeps retrying, so if the way comes back the session goes on.
+        Ssh::Wire w = Ssh::wire(wireFd);
+        auto now = Clock::now();
+        if (w.waiting && !watching) {
+            waitingSince = now;
+            receivedThen = w.received;
+        }
+        watching = w.waiting;
+        // Without a retry count (macOS): five seconds waiting with nothing at all coming back.
+        bool stuck = w.retrying || (w.sinceAck < 0 && w.waiting && w.received == receivedThen && now - waitingSince > std::chrono::seconds(5));
+        if (stuck != stalled) {
+            stalled = stuck;
+            // Since the first byte left unanswered: the last acknowledgement may be older, from before a quiet spell.
+            int ms = int(std::chrono::duration_cast<std::chrono::milliseconds>(now - waitingSince).count());
+            if (w.sinceAck >= 0) ms = std::min(ms, w.sinceAck);
+            if (!stuck) ms = 0;
+            onStall(stalled, ms);
+        }
     }
+    if (stalled) onStall(false, 0);
     int code = -1;
     {
         std::lock_guard<std::mutex> io(c->io);

@@ -174,6 +174,7 @@ QJsonObject Sessions::open(const QJsonObject &m) {
     live.insert(sid, t);
     hostOf.insert(sid, hostId);
     t->onData = [this, sid](const QString &d) { events.event("data", {{"session", sid}, {"data", d}}); };
+    t->onStall = [this, sid](bool stalled, int ms) { events.event("stall", {{"session", sid}, {"stalled", stalled}, {"ms", ms}}); };
     auto log = std::make_shared<std::atomic<int>>(task);
     std::weak_ptr<Transport> weak = t;
     using State = Transport::State;
