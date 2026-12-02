@@ -26,6 +26,10 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
+#ifdef __linux__
+#include <linux/sockios.h>
+#include <sys/ioctl.h>
+#endif
 #include <unistd.h>
 
 // ── Helpers ──
@@ -562,11 +566,13 @@ Ssh::Wire Ssh::wire(int fd) {
     tcp_info t{};
     socklen_t len = sizeof t;
     if (::getsockopt(fd, IPPROTO_TCP, TCP_INFO, &t, &len) != 0) return w;
-    w.waiting = t.tcpi_unacked > 0;
+    // Sent and not acknowledged, or not even sent: a VPN gone takes the connection's own address with it, nothing
+    // leaves any more and what is typed stays in the queue with no segment out (tcpi_unacked 0).
+    int queued = 0;
+    w.waiting = t.tcpi_unacked > 0 || (::ioctl(fd, SIOCOUTQ, &queued) == 0 && queued > 0);
     // Consecutive retransmission timeouts, back to 0 at the first acknowledgement: 200 ms, 400, 800... three of them
     // are a few seconds of nothing, more than any slow link takes. The backoff counts the timeouts even when nothing
-    // could be sent again: a VPN gone takes the connection's own address with it, every retransmission fails here
-    // and tcpi_retransmits stays 0 while tcpi_backoff climbs.
+    // could be sent again (the VPN gone): then tcpi_retransmits stays 0 while tcpi_backoff climbs.
     w.retrying = w.waiting && (t.tcpi_retransmits >= 3 || t.tcpi_backoff >= 3);
     w.sinceAck = int(t.tcpi_last_ack_recv);
 #elif defined(TCP_CONNECTION_INFO)
