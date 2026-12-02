@@ -10,6 +10,11 @@ What changes for users, version by version. The format follows [Keep a Changelog
   vault, `~/.ssh/known_hosts`. Questions such as a new host key or the master password are asked in the terminal.
   `lemuri --ssh` with no name lists the servers, and part of a name is enough when only one server matches it.
 
+### Changed
+- Faster file transfers: downloads keep up to 4 MB asked for at once instead of waiting for each 32 KB, about ten
+  times faster on a distant server (from 0.7 to 8–10 MB/s at 40 ms), as fast as OpenSSH's sftp. Uploads too where
+  the system's libssh is 0.11 or later; with libssh 0.10 (Ubuntu 24.04) they go as before.
+
 ## [0.1.5] - 2026-11-30
 
 ### Added
