@@ -506,6 +506,7 @@ void Model::closePane(Session *s) {
         closeSession(tab);
         return;
     }
+    bool inView = consoleShows(tab);
     tab->pane->remove(s);
     Session *remaining = tab;
     if (s != tab) {
@@ -537,6 +538,9 @@ void Model::closePane(Session *s) {
     if (remaining->panes().size() < 2) remaining->synced = false;
     stop(s);
     emit sessionsChanged();
+    // The tab stays in view whichever part left: its first part may be on another host now (another key), and the
+    // host's other tab, or the first local one, must not come up instead.
+    if (inView) showSession(remaining);
     drop(s);
 }
 

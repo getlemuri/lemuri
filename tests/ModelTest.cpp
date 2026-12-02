@@ -160,6 +160,43 @@ private slots:
         QTRY_COMPARE(model->tabs(), QList<Session *>{a});
     }
 
+    /** The tab in view: the console's position and its active session. */
+    Session *inView() const {
+        if (model->position().item != "console") return nullptr;
+        Session *a = model->active().value(model->position().key);
+        return a ? a->tab() : nullptr;
+    }
+
+    void exitTwiceInTheFirstPartOfAGroupStaysOnTheGroup() {
+        // A local tab, then a group of two servers in a new tab, in view.
+        Session *l = model->openLocal();
+        model->openSplit({"h1", "h2"});
+        Session *g = model->tabs().last(), *g2 = g->panes().last();
+        QTRY_VERIFY(connected(l) && connected(g) && connected(g2));
+        QCOMPARE(inView(), g);
+        // exit in the first part: a local shell takes its place, the group stays in view.
+        type(g, "exit\r");
+        QTRY_COMPARE(parts(inView()), (QStringList{"local:CONNECTED", "h2:CONNECTED"}));
+        Session *shell = inView()->panes().first();
+        // exit in that shell: the other part of the group is left, still in view, not the first local tab.
+        type(shell, "exit\r");
+        QTRY_VERIFY(!model->sessions().contains(shell));
+        QCOMPARE(inView(), g2);
+        QCOMPARE(model->tabs(), (QList<Session *>{l, g2}));
+    }
+
+    void closingAPartLeavesItsTabInView() {
+        Session *l = model->openLocal();
+        Session *a = model->openSession("h1");
+        Session *a2 = model->split(a, true, Host::LOCAL);
+        QTRY_VERIFY(connected(l) && connected(a2));
+        model->closePane(a);
+        QCOMPARE(inView(), a2);
+        Session *b = model->split(a2, true, "h2");
+        model->closePane(a2);
+        QCOMPARE(inView(), b);
+    }
+
     void closingTheFirstPartPassesTheTabOn() {
         Session *a = model->openSession("h1");
         Session *b = model->openSession("h2");
