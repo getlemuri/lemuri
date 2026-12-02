@@ -21,6 +21,8 @@ public:
     ~Backend() override;
 
     void start();
+    /** Before start: its logs only in ~/.lemuri/logs, not on our standard error (lemuri --ssh: the terminal is the shell's). */
+    void quiet();
     /** A request; `reply`, if given, is called with the answer on the GUI thread. */
     void request(const QString &op, QJsonObject params = {}, Reply reply = nullptr);
     void answer(int ask, const QJsonValue &value);

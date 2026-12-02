@@ -48,6 +48,7 @@ pkg_check_modules(VTERM REQUIRED IMPORTED_TARGET vterm)
 # Everything but main(): the app and the tests link it.
 add_library(lemuri-ui STATIC
     src/app/core/Backend.cpp
+    src/app/launch/Cli.cpp
     src/app/launch/Dock.cpp
     src/app/launch/Instance.cpp
     src/app/core/Model.cpp

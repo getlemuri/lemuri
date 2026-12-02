@@ -1,3 +1,4 @@
+#include "app/launch/Cli.h"
 #include "app/launch/Instance.h"
 #include "app/tools/Shots.h"
 #include "app/launch/Startup.h"
@@ -54,6 +55,8 @@ void detach(int argc, char *argv[]) {
 }  // namespace
 
 int main(int argc, char *argv[]) {
+    // "lemuri --ssh schfe1": the server's shell in this terminal, no window (and no detaching from the terminal).
+    if (Cli::wanted(argc, argv)) return Cli::ssh(argc, argv);
 #if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS)
     detach(argc, argv);
 #endif

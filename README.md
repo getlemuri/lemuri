@@ -40,6 +40,7 @@ cmake ninja-build`.
 
     cmake -S . -B build -G Ninja && cmake --build build      # build/lemuri and build/lemuri-core
     build/lemuri                                          # --toggle shows or hides the running copy (for a shortcut)
+    build/lemuri --ssh schfe1                             # that server's shell in this terminal, no window (--ssh alone lists them)
 
 Only one copy runs per user: starting a second one brings the first to the front.
 

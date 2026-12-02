@@ -4,6 +4,12 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+- `lemuri --ssh NAME` opens the shell of a server in the list right in the terminal it is typed in (Terminator, GNOME
+  Terminal...), without the window. It signs in as the window does: the key, the jump hosts, the password saved in the
+  vault, `~/.ssh/known_hosts`. Questions such as a new host key or the master password are asked in the terminal.
+  `lemuri --ssh` with no name lists the servers, and part of a name is enough when only one server matches it.
+
 ## [0.1.5] - 2026-11-30
 
 ### Added

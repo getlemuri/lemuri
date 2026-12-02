@@ -41,6 +41,11 @@ void Backend::start() {
     process.start(qEnvironmentVariable("LEMURI_CORE", core), {});
 }
 
+void Backend::quiet() {
+    process.setProcessChannelMode(QProcess::SeparateChannels);
+    process.setStandardErrorFile(QProcess::nullDevice());
+}
+
 void Backend::dropReplies(const QString &why) {
     QHash<int, Reply> all;
     all.swap(replies);
