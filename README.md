@@ -102,9 +102,14 @@ repository for each (`osc` must be logged in; no OpenPGP key of ours is needed).
     sudo apt update && sudo apt install lemuri
 
 Both contain the app and its backend, nothing else. The Linux package uses the distribution's Qt,
-libvterm, libssh, libargon2 and OpenSSL, so it installs wherever Qt is at least the version it was built against;
-that is why releases build it on Ubuntu 24.04. The Mac app bundles those libraries (macdeployqt) and is signed ad
-hoc, so on another Mac it has to be opened with right click → Open the first time.
+libvterm, libssh, libargon2 and OpenSSL. Releases build it on Ubuntu 24.04, so it needs at least that system's
+glibc 2.38, libstdc++ 13 and OpenSSL 3 as `libssl3t64`: it installs on Ubuntu 24.04 or newer and Debian 13 or
+newer, not on Debian 12, Ubuntu 22.04 or Linux Mint 21. For Debian 12 use the openSUSE Build Service repository
+above.
+
+The Mac app would bundle those libraries (macdeployqt). It has never been built, and it is not signed or notarized
+by Apple: on recent macOS (15 and later) such an app does not open with right click → Open any more, only from
+System Settings › Privacy & Security › Open Anyway. Until it is signed and notarized, there is no Mac release.
 
 ## Releases and updates
 
