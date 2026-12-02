@@ -158,6 +158,9 @@ void init();
 /**
  * What the system knows of a TCP connection's way out: whether sent bytes wait for the other side's
  * acknowledgement, and whether it is retrying them in vain (Linux: three timeouts in a row, a few seconds).
+ * Only Linux (TCP_INFO) and macOS (TCP_CONNECTION_INFO) say it: elsewhere (Windows) every field stays false and a
+ * stalled server is never reported, the terminal just waits as before. A Windows port needs its own reading
+ * (SIO_TCP_INFO) here.
  */
 struct Wire {
     bool waiting = false;

@@ -573,6 +573,8 @@ Ssh::Wire Ssh::wire(int fd) {
     if (::getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &t, &len) != 0) return w;
     w.waiting = t.tcpi_snd_sbbytes > 0;
     w.received = t.tcpi_rxbytes;
+#else
+    // No reading on this system (see Ssh.h): nothing waits, nothing stalls.
 #endif
     return w;
 }
