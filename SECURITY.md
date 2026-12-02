@@ -83,7 +83,9 @@ Documented choices, not vulnerabilities, although ideas to improve them are welc
   hosts answer* is not *Never*):
   - every 5 or 15 minutes opens a TCP connection to the SSH port of each host that has no connection open already,
     exchanges the version line and closes, without logging in (at most 16 hosts at a time). Each leaves a line in
-    the server's sshd log;
+    the server's sshd log, which fail2ban in its `ddos` and `aggressive` modes and sshguard count as an attempt
+    (as they would any connection that closes before logging in, with or without the version line; fail2ban's
+    normal mode does not). With those, put your address in their ignore list, or set the check to *Never*;
   - signs in to each host that is not one of those received from your contacts, and keeps that connection open to
     read resources, updates and the SSH security checks. It uses only what needs nobody: keys without passphrase,
     ssh-agent, and passwords of a vault that is already unlocked, each tried once. Keys that want a touch (FIDO,

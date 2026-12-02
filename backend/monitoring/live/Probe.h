@@ -16,9 +16,12 @@
  * Every few minutes (as the user chose, at least MIN_MINUTES, or never) and at once for new hosts or hosts with a
  * changed address. A host with an SSH connection already open (see `connected`) is not knocked on: it answers.
  *
- * Every probe leaves a line in the server's log. Before closing it exchanges the version line with sshd
- * (greetAndClose): a connection closed without it ("Did not receive identification string") is what fail2ban, in
- * the "ddos" and "aggressive" modes of the sshd filter, counts as an attempt. At most POOL hosts at a time.
+ * Every probe leaves a line in the server's log, and no way of probing avoids that the strictest filters count it:
+ * closed before the version line, sshd logs "Did not receive identification string" or "kex_exchange_identification:
+ * Connection closed by remote host"; closed after it (greetAndClose), "Connection closed by <address> port <n>
+ * [preauth]". fail2ban counts either as an attempt in the "ddos" and "aggressive" modes of its sshd filter (in the
+ * normal mode neither), and sshguard counts both always. What keeps them few: no probe where a connection is open,
+ * a round every 5 minutes at least, and "Never" in the settings (SECURITY.md says so). At most POOL hosts at a time.
  */
 class Probe {
 public:
