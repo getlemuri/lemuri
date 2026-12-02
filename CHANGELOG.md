@@ -15,6 +15,10 @@ What changes for users, version by version. The format follows [Keep a Changelog
   times faster on a distant server (from 0.7 to 8–10 MB/s at 40 ms), as fast as OpenSSH's sftp. Uploads too where
   the system's libssh is 0.11 or later; with libssh 0.10 (Ubuntu 24.04) they go as before.
 
+### Fixed
+- Deleting a folder in the file view stops if the server lists a name with a "/" in it, instead of deleting the path
+  that name points to. Only a hostile or broken server sends one.
+
 ## [0.1.5] - 2026-11-30
 
 Note: on 2026-11-30 this same version was published by mistake as 0.2.0, and withdrawn half an hour later. The two

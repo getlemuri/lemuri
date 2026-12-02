@@ -440,7 +440,12 @@ void removeTree(Sftp &c, const QString &path, int depth) {
     Sftp::Attrs a = c.lstat(path);
     if (!a.exists) return;
     if (a.dir && !a.link) {
-        for (const Sftp::Entry &e : c.list(path)) removeTree(c, Sftp::join(path, e.name), depth + 1);
+        for (const Sftp::Entry &e : c.list(path)) {
+            // A name with a "/" in it, which only a hostile or broken server sends, would delete somewhere else: stop
+            // there. Not safeLocalName: a "\" or a control character is a name a Linux server may well have.
+            if (e.name.isEmpty() || e.name.contains('/')) throw Fail{I18n::t("files.badPath", Sftp::join(path, e.name))};
+            removeTree(c, Sftp::join(path, e.name), depth + 1);
+        }
         c.rmdir(path);
     } else {
         c.remove(path);
