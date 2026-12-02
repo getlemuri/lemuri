@@ -43,6 +43,11 @@
     <category>System</category>
   </categories>
   <releases>
+    <release version="0.2.1" date="2026-12-02">
+      <description>
+        <p>A server's shell from any terminal with lemuri --ssh, file transfers about ten times faster, the files view as a drawer over the terminal, a band when a server stops answering, terminal settings and an optional menu bar.</p>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-11-30">
       <description>
         <p>Themes that change without a restart, a green line on the terminal being typed in, a shorter status bar and a new update window.</p>

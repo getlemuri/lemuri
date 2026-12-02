@@ -1,3 +1,15 @@
+lemuri (0.2.1-1) unstable; urgency=medium
+
+  * lemuri --ssh NAME: a server's shell in the terminal it is typed in.
+  * File transfers about ten times faster on distant servers.
+  * The files view lowers over the terminal like a drawer.
+  * A band says when a server stops answering (network or VPN gone).
+  * Terminal settings: font, colours, current line; an optional menu bar.
+  * Deleting a folder stops on a name with "/" sent by the server.
+  * Tests run during the package build.
+
+ -- Lemuri contributors <noreply@getlemuri.github.io>  Wed, 02 Dec 2026 12:00:00 +0000
+
 lemuri (0.1.5-1) unstable; urgency=medium
 
   * Themes: Lemuri, Night blue, Graphite and Light, changed without a restart.

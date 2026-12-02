@@ -4,7 +4,14 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-02
+
 ### Added
+- A server that stops answering (the network or a VPN gone) is said at the foot of its terminal, with how long it
+  has been so, instead of a terminal that just freezes; "Connected again" when it answers.
+- Settings › Terminal: the font and its size, the background and text colours, and whether the line being typed on is
+  lit. Ctrl+plus, Ctrl+minus and Ctrl+0 zoom one terminal.
+- A menu bar instead of the side bar of icons, chosen in Settings › Appearance.
 - `lemuri --ssh NAME` opens the shell of a server in the list right in the terminal it is typed in (Terminator, GNOME
   Terminal...), without the window. It signs in as the window does: the key, the jump hosts, the password saved in the
   vault, `~/.ssh/known_hosts`. Questions such as a new host key or the master password are asked in the terminal.
@@ -14,11 +21,14 @@ What changes for users, version by version. The format follows [Keep a Changelog
 - The files of this computer and of the server no longer take the terminal's place: the folder button lowers them
   over the top of the terminal like a drawer, and the terminal goes on below them, its prompt in sight. Dragging the
   drawer's bottom edge gives the files more or less room; the same button raises them again.
+- The terminal colour buttons in the settings show the theme's own colour when it is left to the theme.
 - Faster file transfers: downloads keep up to 4 MB asked for at once instead of waiting for each 32 KB, about ten
   times faster on a distant server (from 0.7 to 8–10 MB/s at 40 ms), as fast as OpenSSH's sftp. Uploads too where
   the system's libssh is 0.11 or later; with libssh 0.10 (Ubuntu 24.04) they go as before.
 
 ### Fixed
+- `exit` in the first terminal of a split tab, then in the local shell that took its place, leaves the tab's other
+  terminals in view instead of jumping to another tab (the first local one).
 - Deleting a folder in the file view stops if the server lists a name with a "/" in it, instead of deleting the path
   that name points to. Only a hostile or broken server sends one.
 
