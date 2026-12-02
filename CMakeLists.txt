@@ -74,6 +74,12 @@ add_library(lemuri-ui STATIC
     src/dialogs/Team.cpp
 )
 target_include_directories(lemuri-ui PUBLIC src)
+# The website's pictures and videos (Shots.cpp: actions, demo, film), driven by environment variables. Off in the
+# packages, which keep only the plain picture of LEMURI_SHOT that checks an installed app starts and draws.
+option(LEMURI_TOOLS "Build the tools for the website's pictures and videos into the app" ON)
+if(LEMURI_TOOLS)
+    target_compile_definitions(lemuri-ui PUBLIC LEMURI_TOOLS)
+endif()
 target_compile_options(lemuri-ui PRIVATE ${LEMURI_WARNINGS})
 target_link_libraries(lemuri-ui PUBLIC Qt6::Widgets Qt6::Network PkgConfig::VTERM)
 # On X11 the window asks to be brought forward as a pager would (see Instance::activate).

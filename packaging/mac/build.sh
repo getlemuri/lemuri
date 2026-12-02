@@ -42,7 +42,7 @@ contents=$bundle/Contents
 mkdir -p "$contents/MacOS" "$contents/Resources"
 
 echo "== App and backend"
-cmake -S "$here" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEMURI_TESTS=OFF \
+cmake -S "$here" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEMURI_TESTS=OFF -DLEMURI_TOOLS=OFF \
     -DCMAKE_PREFIX_PATH="$qt;$openssl" -DOPENSSL_ROOT_DIR="$openssl" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 > /dev/null
 cmake --build "$work/build"
 # The backend beside the app: it looks for lemuri-core in its own folder.

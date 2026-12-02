@@ -32,6 +32,14 @@
 #include <QTimer>
 
 namespace {
+/** The splash screen of the "splash" action, grabbed instead of the window. */
+QPointer<QWidget> splash;
+}  // namespace
+
+// The actions and the films, for the website's pictures and videos: only with LEMURI_TOOLS (not in the packages,
+// which keep only the plain picture of LEMURI_SHOT, the check that an installed app starts and draws).
+#ifdef LEMURI_TOOLS
+namespace {
 /** A node of LEMURI_SHOT_NODE, or of the "show" action. */
 void show(Model *model, const QString &node) {
     if (node == "dc") model->select(Position::Datacenter);
@@ -40,9 +48,6 @@ void show(Model *model, const QString &node) {
     else if (node.startsWith("host:")) model->select(Position::HostItem, node.mid(5));
     else if (node.startsWith("console:")) model->showOrOpen(node.mid(8));
 }
-
-/** The splash screen of the "splash" action, grabbed instead of the window. */
-QPointer<QWidget> splash;
 
 /**
  * "h4>h3,h6,sync": a tab on h4 split right with h3 ("v" instead of ">": split down), a tab on h6, the first tab in
@@ -213,7 +218,10 @@ void stage(MainWindow *window, Model *model, Backend *backend, const QString &no
     for (int i = 0; i < list.size(); i++)
         QTimer::singleShot(300 + 800 * i, window, [=] { Shots::act(window, model, backend, list[i]); });
 }
+}  // namespace
+#endif
 
+namespace {
 /** The splash, else the ghost window if it is in view, else the menu over the window, else the dialog in front, else the window. */
 void save(MainWindow *window, const QString &file) {
     if (splash && splash->isVisible()) {
@@ -239,6 +247,10 @@ void save(MainWindow *window, const QString &file) {
     if (qEnvironmentVariableIsSet("LEMURI_SHOT_SCREEN") && shown->screen()) shown->screen()->grabWindow(shown->winId()).save(file);
     else shown->grab().save(file);
 }
+}  // namespace
+
+#ifdef LEMURI_TOOLS
+namespace {
 
 /**
  * A film of the app, for the website (LEMURI_FILM=script): the script's actions at their times, and a frame every
@@ -445,12 +457,14 @@ private:
     QPointer<Splash> splash;
 };
 }  // namespace
+#endif
 
 QString Shots::file() {
     return qEnvironmentVariable("LEMURI_SHOT");
 }
 
 void Shots::take(MainWindow *window, Model *model, Backend *backend, const QString &file) {
+#ifdef LEMURI_TOOLS
     if (qEnvironmentVariableIsSet("LEMURI_FILM")) {
         QStringList size = qEnvironmentVariable("LEMURI_FILM_SIZE", "1920x1080").split('x');
         QSize inside = QSize(size[0].toInt(), size[1].toInt()) / window->devicePixelRatioF();
@@ -459,16 +473,22 @@ void Shots::take(MainWindow *window, Model *model, Backend *backend, const QStri
         new Film(window, model, backend);
         return;
     }
+#else
+    Q_UNUSED(model);
+    Q_UNUSED(backend);
+#endif
     int ms = qEnvironmentVariableIntValue("LEMURI_SHOT_MS") ? qEnvironmentVariableIntValue("LEMURI_SHOT_MS") : 5000;
     // LEMURI_SHOT_SIZE=1830x1024: the inside of the window, without its shadow.
     QStringList size = qEnvironmentVariable("LEMURI_SHOT_SIZE").split('x');
     if (size.size() == 2)
         window->resize(window->size() - window->contentsRect().size() + QSize(size[0].toInt(), size[1].toInt()));
     QPointer<MainWindow> w = window;
+#ifdef LEMURI_TOOLS
     QTimer::singleShot(ms / 2, window, [w, model, backend] {
         QString node = qEnvironmentVariable("LEMURI_SHOT_NODE"), action = qEnvironmentVariable("LEMURI_SHOT_DO");
         if (w && (!node.isEmpty() || !action.isEmpty())) stage(w, model, backend, node, action);
     });
+#endif
     QTimer::singleShot(ms, window, [w, file] {
         if (w) save(w, file);
         QApplication::exit(0);

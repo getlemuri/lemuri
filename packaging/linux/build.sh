@@ -17,7 +17,7 @@ arch=$(dpkg --print-architecture)
 echo "== App and backend"
 stage=$work/lemuri
 mkdir -p "$stage/bin"
-cmake -S "$here" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEMURI_TESTS=OFF > /dev/null
+cmake -S "$here" -B "$work/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DLEMURI_TESTS=OFF -DLEMURI_TOOLS=OFF > /dev/null
 cmake --build "$work/build" --parallel "${JOBS:-4}"
 install -m755 -s "$work/build/lemuri" "$stage/bin/lemuri"
 install -m755 -s "$work/build/lemuri-core" "$stage/bin/lemuri-core"

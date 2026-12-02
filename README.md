@@ -81,6 +81,10 @@ app only says when a new version is out (if asked, or if the daily check is turn
 the package manager; the backend goes in `libexec/lemuri`, with the menu entry, the icons and the AppStream data
 (`packaging/linux/`). The CI builds it and runs lintian on it.
 
+Every package is built with `-DLEMURI_TOOLS=OFF`: the tools for the website's pictures and videos (`Shots.cpp`,
+driven by `LEMURI_SHOT_DO`, `LEMURI_FILM` and the like) stay out of it. Only the plain picture of `LEMURI_SHOT`
+remains, with which the CI checks that an installed app starts and draws.
+
 The PPA (`ppa:al-redai/lemuri`, built by Launchpad for the supported Ubuntu releases) gets it from
 `packaging/ppa.sh`: after the release's tag, it makes one source package per series from the tagged tree, with
 versions like `0.1.3-1~ppa1~noble1` (newer than the GitHub .deb, so apt replaces it), signs them with the uploader's
