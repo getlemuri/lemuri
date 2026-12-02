@@ -580,7 +580,40 @@ TeamView::TeamView(Model *model, Actions *actions, QWidget *parent) : QWidget(pa
     stack->addWidget(content);
     outer->addWidget(stack);
 
-    // ── You: the state, the fingerprint, and the two things done by hand ──
+    col->addWidget(Ui::panel(T("team.yourKey"), yourKey()));
+
+    // ── Incoming: only while something waits for an answer ──
+    incoming = table({T("team.col.from"), T("common.host"), T("host.address"), T("auth.password"), T("team.col.received"), ""});
+    widths(incoming, {150, 170, 210, 100, 140, 220});
+    incomingPanel = Ui::panel(T("team.incoming", 0), incoming);
+    incomingTitle = incomingPanel->findChildren<QLabel *>().first();
+    col->addWidget(incomingPanel);
+
+    // ── Contacts and the local network, side by side when there is room ──
+    columns = new QBoxLayout(QBoxLayout::LeftToRight);
+    columns->setSpacing(8);
+    col->addLayout(columns);
+    columns->addWidget(Ui::panel(T("contacts.title"), contactList()), 1);
+    auto *lanHead = new QWidget;
+    auto *lh = new QHBoxLayout(lanHead);
+    lh->setContentsMargins(0, 0, 0, 0);
+    lh->setSpacing(8);
+    lanHead->setFixedHeight(18);
+    lanOn = new QCheckBox(T("team.lan.on"));
+    lanOn->setToolTip(T("lan.enable"));
+    connect(lanOn, &QCheckBox::clicked, this, [this](bool on) { this->model->request("lan.on", {{"on", on}}); });
+    lh->addWidget(lanOn);
+    lh->addWidget(Ui::action("refresh", T("lan.refresh"), [this] { this->model->request("lan.refresh"); }));
+    columns->addWidget(Ui::panel(T("lan.title"), localNetwork(), lanHead), 1);
+    col->addStretch(1);
+    connect(model, &Model::teamChanged, this, &TeamView::fill);
+    connect(model, &Model::vaultChanged, this, &TeamView::fill);
+    model->refreshTeam();
+    fill();
+}
+
+/** You: the state, the fingerprint, and the two things done by hand (showing your key, pasting someone's). */
+QWidget *TeamView::yourKey() {
     auto *you = new QWidget;
     auto *yc = new QVBoxLayout(you);
     yc->setContentsMargins(0, 0, 0, 0);
@@ -595,30 +628,21 @@ TeamView::TeamView(Model *model, Actions *actions, QWidget *parent) : QWidget(pa
     fingerprint->setWordWrap(true);
     fingerprint->setToolTip(T("team.yourFingerprint.tip"));
     head->addWidget(fingerprint, 1);
-    QPushButton *myKey = Ui::button(T("team.btn.myKey"), "right", [this] { TeamDialogs::myKey(this->model, this->actions, this); });
+    QPushButton *myKey = Ui::button(T("team.btn.myKey"), "right", [this] { TeamDialogs::myKey(model, actions, this); });
     myKey->setToolTip(T("mykey.title"));
     head->addWidget(myKey);
-    QPushButton *paste = Ui::primary(T("team.btn.paste"), "inbox", [this] { TeamDialogs::paste(this->model, this->actions, this); });
+    QPushButton *paste = Ui::primary(T("team.btn.paste"), "inbox", [this] { TeamDialogs::paste(model, actions, this); });
     paste->setToolTip(T("paste.note"));
     head->addWidget(paste);
     yc->addLayout(head);
     message = warnLabel();
     yc->addWidget(message);
     yc->addWidget(note(T("team.howItWorks")));
-    col->addWidget(Ui::panel(T("team.yourKey"), you));
+    return you;
+}
 
-    // ── Incoming: only while something waits for an answer ──
-    incoming = table({T("team.col.from"), T("common.host"), T("host.address"), T("auth.password"), T("team.col.received"), ""});
-    widths(incoming, {150, 170, 210, 100, 140, 220});
-    incomingPanel = Ui::panel(T("team.incoming", 0), incoming);
-    incomingTitle = incomingPanel->findChildren<QLabel *>().first();
-    col->addWidget(incomingPanel);
-
-    // ── Contacts and the local network, side by side when there is room ──
-    columns = new QBoxLayout(QBoxLayout::LeftToRight);
-    columns->setSpacing(8);
-    col->addLayout(columns);
-
+/** The contacts, with a button to add one. */
+QWidget *TeamView::contactList() {
     auto *cb = new QWidget;
     auto *cc = new QVBoxLayout(cb);
     cc->setContentsMargins(0, 0, 0, 0);
@@ -631,14 +655,17 @@ TeamView::TeamView(Model *model, Actions *actions, QWidget *parent) : QWidget(pa
     contacts->setColumnWidth(2, 360);
     cc->addWidget(contacts);
     auto *cr = new QHBoxLayout;
-    QPushButton *add = Ui::button(T("team.btn.addContact"), "plus", [this] { TeamDialogs::addContact(this->model, this->actions, this); });
+    QPushButton *add = Ui::button(T("team.btn.addContact"), "plus", [this] { TeamDialogs::addContact(model, actions, this); });
     add->setToolTip(T("contacts.note"));
     cr->addWidget(add);
     cr->addStretch(1);
     cc->addLayout(cr);
     cc->addStretch(1);
-    columns->addWidget(Ui::panel(T("contacts.title"), cb), 1);
+    return cb;
+}
 
+/** The computers nearby on the local network, its problems, and the two ways to link one by hand. */
+QWidget *TeamView::localNetwork() {
     auto *lb = new QWidget;
     auto *lc = new QVBoxLayout(lb);
     lc->setContentsMargins(0, 0, 0, 0);
@@ -654,31 +681,16 @@ TeamView::TeamView(Model *model, Actions *actions, QWidget *parent) : QWidget(pa
     peerWarnings = warnLabel();
     lc->addWidget(peerWarnings);
     auto *nr = new QHBoxLayout;
-    byAddress = Ui::button(T("team.btn.byAddress"), "plus", [this] { TeamDialogs::addAddress(this->model, this); });
+    byAddress = Ui::button(T("team.btn.byAddress"), "plus", [this] { TeamDialogs::addAddress(model, this); });
     byAddress->setToolTip(T("lan.trustNote"));
     nr->addWidget(byAddress);
-    waitLink = Ui::button(T("team.btn.wait"), "download", [this] { TeamDialogs::waitForLink(this->model, this); });
+    waitLink = Ui::button(T("team.btn.wait"), "download", [this] { TeamDialogs::waitForLink(model, this); });
     waitLink->setToolTip(T("lan.trustNote"));
     nr->addWidget(waitLink);
     nr->addStretch(1);
     lc->addLayout(nr);
     lc->addStretch(1);
-    auto *lanHead = new QWidget;
-    auto *lh = new QHBoxLayout(lanHead);
-    lh->setContentsMargins(0, 0, 0, 0);
-    lh->setSpacing(8);
-    lanHead->setFixedHeight(18);
-    lanOn = new QCheckBox(T("team.lan.on"));
-    lanOn->setToolTip(T("lan.enable"));
-    connect(lanOn, &QCheckBox::clicked, this, [this](bool on) { this->model->request("lan.on", {{"on", on}}); });
-    lh->addWidget(lanOn);
-    lh->addWidget(Ui::action("refresh", T("lan.refresh"), [this] { this->model->request("lan.refresh"); }));
-    columns->addWidget(Ui::panel(T("lan.title"), lb, lanHead), 1);
-    col->addStretch(1);
-    connect(model, &Model::teamChanged, this, &TeamView::fill);
-    connect(model, &Model::vaultChanged, this, &TeamView::fill);
-    model->refreshTeam();
-    fill();
+    return lb;
 }
 
 /** Contacts and the local network side by side on a wide page, one under the other on a narrow one. */
@@ -792,6 +804,13 @@ void TeamView::fill() {
     setWarn(message, ok ? QString() : model->teamMessage());
     fingerprint->setText(model->fingerprint().isEmpty() ? QString() : T("team.yourFingerprint", model->fingerprint()));
 
+    fillSignIn(ok);
+    fillIncoming();
+    fillContacts();
+    fillLocalNetwork();
+}
+
+void TeamView::fillSignIn(bool ok) {
     // Locked: only the sign-in. The vault may already be open while the backend is still reading the keys: then the
     // page shows, with its state, instead of asking again.
     bool locked = !ok && !model->vaultOpen();
@@ -809,7 +828,9 @@ void TeamView::fill() {
     }
     stack->setCurrentWidget(locked ? login : content);
 
-    // Incoming
+}
+
+void TeamView::fillIncoming() {
     const QJsonArray &arrived = model->deliveryList();
     incomingPanel->setVisible(!arrived.isEmpty());
     incomingTitle->setText(T("team.incoming", int(arrived.size())));
@@ -839,7 +860,9 @@ void TeamView::fill() {
     }
     fit(incoming, 5);
 
-    // Contacts
+}
+
+void TeamView::fillContacts() {
     contacts->setRowCount(int(model->contacts().size()));
     for (int r = 0; r < model->contacts().size(); r++) {
         QJsonObject c = model->contacts()[r].toObject();
@@ -864,7 +887,10 @@ void TeamView::fill() {
     }
     fit(contacts, 8);
 
-    // Local network: its message only when something is wrong (on and off are the check box)
+}
+
+/** Its message only when something is wrong: on and off are the check box. */
+void TeamView::fillLocalNetwork() {
     lanOn->setChecked(model->lanOn());
     bool lanActive = model->lanState() == Model::LanState::Active;
     lanOn->setToolTip(lanActive ? model->lanMessage() : T("lan.enable"));

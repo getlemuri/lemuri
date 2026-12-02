@@ -42,8 +42,17 @@ protected:
     void resizeEvent(class QResizeEvent *) override;
 
 private:
-    void fill();
+    // The page, one panel at a time: built once, filled again whenever the team or the vault changes.
     QWidget *signIn();
+    QWidget *yourKey();
+    QWidget *contactList();
+    QWidget *localNetwork();
+    void fill();
+    /** The sign-in while the vault is locked, the page otherwise. */
+    void fillSignIn(bool ok);
+    void fillIncoming();
+    void fillContacts();
+    void fillLocalNetwork();
     void unlock();
 
     Model *model;
