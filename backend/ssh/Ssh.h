@@ -7,6 +7,7 @@
 #include <QString>
 #include <QStringList>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <stdexcept>
 #include <memory>
@@ -171,6 +172,28 @@ struct Wire {
     quint64 received = 0;
 };
 Wire wire(int fd);
+/**
+ * Whether a connection's way out is stalled, from what wire() says each time it is read: TCP retrying in vain (Linux),
+ * or, where the system has no retry count (macOS), five seconds waiting with nothing at all received. The shell's
+ * loop reads the wire after each round and reports what see() says changed.
+ */
+class Stall {
+public:
+    using Clock = std::chrono::steady_clock;
+    /** Whether stalled() changed with this reading. */
+    bool see(const Wire &w, Clock::time_point now);
+    bool stalled() const { return stuck; }
+    /** Something sent waits for an acknowledgement: worth reading the wire again soon. */
+    bool watching() const { return watch; }
+    /** Once stalled: for how long nothing was acknowledged, in milliseconds; 0 when not stalled. */
+    int ms() const { return since; }
+
+private:
+    bool stuck = false, watch = false;
+    Clock::time_point waitingSince{};
+    quint64 receivedThen = 0;
+    int since = 0;
+};
 /** Whether the ssh-agent holds a key that wants a touch ("sk-" types); true if the agent does not answer. */
 bool agentHoldsSecurityKeys();
 /** The key types in the agent's answer to SSH_AGENTC_REQUEST_IDENTITIES (the message, without its length). */

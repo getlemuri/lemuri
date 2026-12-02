@@ -355,6 +355,106 @@ private slots:
         QVERIFY(Ssh::errorKey("something new").isNull());
         QCOMPARE(Ssh::explain("something new"), QString("something new"));
     }
+
+    // ── A server that stops answering (Ssh::Stall, fed the readings Ssh::wire would give) ──
+
+    void aQuietConnectionNeverStalls() {
+        Ssh::Stall s;
+        auto t = Ssh::Stall::Clock::now();
+        for (int i = 0; i < 100; i++) QVERIFY(!s.see(Ssh::Wire{}, t + std::chrono::minutes(i)));
+        QVERIFY(!s.stalled() && !s.watching());
+    }
+
+    void linuxStallsWhenTcpRetriesInVainAndRecoversAtTheAck() {
+        using namespace std::chrono_literals;
+        Ssh::Stall s;
+        auto t = Ssh::Stall::Clock::now();
+        // Typed and not acknowledged yet: watched, not stalled, however slow the link.
+        QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = 200}, t));
+        QVERIFY(s.watching() && !s.stalled());
+        QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = 1800}, t + 1600ms));
+        // The third retry: stalled, for as long as the first byte has waited.
+        QVERIFY(s.see({.waiting = true, .retrying = true, .sinceAck = 4000}, t + 3000ms));
+        QVERIFY(s.stalled());
+        QCOMPARE(s.ms(), 3000);
+        // Said once, not at every reading.
+        QVERIFY(!s.see({.waiting = true, .retrying = true, .sinceAck = 9000}, t + 8000ms));
+        // The acknowledgement: back, at once.
+        QVERIFY(s.see({.waiting = false, .retrying = false, .sinceAck = 0}, t + 9000ms));
+        QVERIFY(!s.stalled() && !s.watching());
+        QCOMPARE(s.ms(), 0);
+    }
+
+    void linuxCountsFromTheLastAckWhenItIsMoreRecent() {
+        using namespace std::chrono_literals;
+        Ssh::Stall s;
+        auto t = Ssh::Stall::Clock::now();
+        // Waiting since t, but something was acknowledged 2.5 s ago: that is how long the server has been silent.
+        QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = 0}, t));
+        QVERIFY(s.see({.waiting = true, .retrying = true, .sinceAck = 2500}, t + 10s));
+        QCOMPARE(s.ms(), 2500);
+    }
+
+    void linuxNeverStallsOnTimeAloneWhileTcpIsNotRetrying() {
+        using namespace std::chrono_literals;
+        Ssh::Stall s;
+        auto t = Ssh::Stall::Clock::now();
+        for (int i = 0; i < 60; i++) QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = 100}, t + i * 1s));
+        QVERIFY(!s.stalled());
+    }
+
+    void withoutARetryCountFiveSecondsOfNothingIsAStall() {
+        using namespace std::chrono_literals;
+        // macOS: no retry count and no last ack (sinceAck -1), only the bytes received so far.
+        Ssh::Stall s;
+        auto t = Ssh::Stall::Clock::now();
+        QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = -1, .received = 500}, t));
+        QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = -1, .received = 500}, t + 5s));
+        QVERIFY(s.see({.waiting = true, .retrying = false, .sinceAck = -1, .received = 500}, t + 5100ms));
+        QCOMPARE(s.ms(), 5100);
+        // Something comes back: not stalled any more, even if still waiting.
+        QVERIFY(s.see({.waiting = true, .retrying = false, .sinceAck = -1, .received = 900}, t + 6s));
+        QVERIFY(!s.stalled() && s.watching());
+    }
+
+    void withoutARetryCountAnswersKeepItGoing() {
+        using namespace std::chrono_literals;
+        Ssh::Stall s;
+        auto t = Ssh::Stall::Clock::now();
+        // Long output coming in while something is still unacknowledged: a busy link, not a dead one.
+        for (int i = 0; i < 30; i++)
+            QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = -1, .received = quint64(1000 + i)}, t + i * 1s));
+        // A new wait starts the count again: what was received before it does not matter.
+        QVERIFY(!s.see({.waiting = false, .retrying = false, .sinceAck = -1, .received = 2000}, t + 31s));
+        QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = -1, .received = 2000}, t + 40s));
+        QVERIFY(!s.see({.waiting = true, .retrying = false, .sinceAck = -1, .received = 2000}, t + 44s));
+        QVERIFY(s.see({.waiting = true, .retrying = false, .sinceAck = -1, .received = 2000}, t + 46s));
+    }
+
+    void theWireOfARealConnection() {
+        // Nothing to read from no socket; on loopback everything is acknowledged at once.
+        Ssh::Wire none = Ssh::wire(-1);
+        QVERIFY(!none.waiting && !none.retrying && none.sinceAck == -1);
+        Listener echo([](int c) {
+            char b[64];
+            while (::read(c, b, sizeof b) > 0) {}
+            ::close(c);
+        });
+        int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in a{};
+        a.sin_family = AF_INET;
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        a.sin_port = htons(quint16(echo.port));
+        QCOMPARE(::connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a), 0);
+        QCOMPARE(::write(fd, "hello", 5), ssize_t(5));
+        QTRY_VERIFY_WITH_TIMEOUT(!Ssh::wire(fd).waiting, 2000);
+        Ssh::Wire w = Ssh::wire(fd);
+        QVERIFY(!w.retrying);
+#ifdef __linux__
+        QVERIFY(w.sinceAck >= 0 && w.sinceAck < 2000);
+#endif
+        ::close(fd);
+    }
 };
 
 QTEST_GUILESS_MAIN(SshTest)
