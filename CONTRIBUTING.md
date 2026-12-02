@@ -48,3 +48,11 @@ A change is ready when `tests/all.sh` says `ALL PASSED` and the build has no war
 
 - One subject per pull request, with what changed and why. Small commits that build on their own.
 - Add a line to `CHANGELOG.md` under `[Unreleased]` for anything a user would notice.
+
+## Versions
+
+- A published version is never withdrawn, renamed or moved, nor is its tag. If it is wrong, a new version fixes
+  it, numbered above every version ever published (withdrawn ones included): an installed copy only takes a
+  version newer than its own, so a lower number would never reach it.
+- So the next version is 0.2.1 or later: 0.2.0 was published once, by mistake (see the note under 0.1.5 in
+  `CHANGELOG.md`).

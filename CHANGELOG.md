@@ -17,6 +17,10 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [0.1.5] - 2026-11-30
 
+Note: on 2026-11-30 this same version was published by mistake as 0.2.0, and withdrawn half an hour later. The two
+are identical. Whoever installed 0.2.0 gets the next updates as usual: the next version is numbered above it
+(0.2.1 or later).
+
 ### Added
 - Themes, in Settings › Appearance: Lemuri (the dark one so far), Night blue, Graphite and Light. The terminal takes
   the theme's colours too (on Light, a white terminal with darker ANSI colours), and so does ghost mode's see-through
