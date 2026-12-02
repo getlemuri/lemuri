@@ -100,6 +100,9 @@ QMenu::item:selected { background: @hoverSoft; color: @topText; }
 QMenu::item:disabled { color: @disabled; background: transparent; }
 QMenu::icon { padding-left: 8px; }
 QMenu::separator { height: 1px; background: @hoverSoft; margin: 4px 10px; }
+QMenuBar { background: transparent; border: none; spacing: 2px; }
+QMenuBar::item { color: @topFaint; background: transparent; padding: 4px 9px; border-radius: 5px; }
+QMenuBar::item:selected, QMenuBar::item:pressed { background: @hoverSoft; color: @topText; }
 )");
     return sheet;
 }

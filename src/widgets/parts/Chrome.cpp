@@ -59,9 +59,14 @@ void IconButton::paintEvent(QPaintEvent *) {
 
 // ── Top bar ──
 
+void TitleBar::setMenus(QWidget *menus) {
+    row->insertSpacing(row->indexOf(newer) + 1, 10);
+    row->insertWidget(row->indexOf(newer) + 2, menus, 0, Qt::AlignVCenter);
+}
+
 TitleBar::TitleBar(QWidget *window) : QWidget(window), window(window) {
     setFixedHeight(38);
-    auto *row = new QHBoxLayout(this);
+    row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 10, 0);
     row->setSpacing(6);
 
@@ -92,7 +97,7 @@ TitleBar::TitleBar(QWidget *window) : QWidget(window), window(window) {
     row->addWidget(newer, 0, Qt::AlignVCenter);
     row->addStretch(1);
 
-    auto control = [this, row](const QString &icon) {
+    auto control = [this](const QString &icon) {
         auto *b = new IconButton(icon, 14, QSize(40, 30), QString(), this);
         b->colour = Theme::topFaint;
         b->hoverColour = Theme::topFaint;

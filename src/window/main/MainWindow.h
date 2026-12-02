@@ -53,6 +53,10 @@ private:
     void recentShortcut();
     void follow();
     QWidget *activityBar();
+    /** The same commands as a menu bar in the top bar (the "menuBar" setting), each menu made when it opens. */
+    QWidget *menuBar();
+    /** The activity bar or the menu bar, as the setting says. */
+    void showCommands(bool menus);
     QWidget *hostColumn();
     QWidget *centralArea();
     QWidget *statusBar();
@@ -73,6 +77,8 @@ private:
     Actions *actions;
     HostTree *tree = nullptr;
     QWidget *column = nullptr;
+    QWidget *activity = nullptr, *menus = nullptr;
+    QVBoxLayout *panels = nullptr;
     QSplitter *horizontal = nullptr;
     IconButton *hostsButton = nullptr, *consoleButton = nullptr, *teamButton = nullptr;
     QWidget *areaHead = nullptr;

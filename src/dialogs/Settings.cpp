@@ -586,7 +586,7 @@ QWidget *page(const QList<QWidget *> &groups) {
 namespace {
 /** The settings applied with OK or Apply (the vault, backup and update buttons act at once). */
 struct Choices {
-    QComboBox *language = nullptr, *probe = nullptr, *theme = nullptr;
+    QComboBox *language = nullptr, *probe = nullptr, *theme = nullptr, *commands = nullptr;
     QCheckBox *splash = nullptr, *types = nullptr, *lan = nullptr, *carrierGrade = nullptr, *automatic = nullptr;
     /** Only on GNOME with the installed app (Dock::available). */
     QCheckBox *dock = nullptr;
@@ -604,7 +604,7 @@ struct Choices {
         return QString("%1|%2|%3|%4|%5|%6|%7|%8").arg(theme->currentIndex()).arg(language->currentIndex()).arg(probe->currentIndex()).arg(types->isChecked())
                 .arg(lan->isChecked()).arg(automatic->isChecked()).arg(splash->isChecked()).arg(carrierGrade->isChecked()) + (dock && dock->isChecked() ? "|dock" : "")
                 + QString("|%1|%2|%3|%4").arg(font->currentFont().family()).arg(size->value()).arg(colourName(*bgColour), colourName(*fgColour))
-                + (currentLine->isChecked() ? "|line" : "");
+                + (currentLine->isChecked() ? "|line" : "") + QString("|commands%1").arg(commands->currentIndex());
     }
     /** A colour as saved: #rrggbb, or empty for the theme's. */
     static QString colourName(const QColor &c) { return c.isValid() ? c.name() : QString(); }
@@ -703,7 +703,14 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
                               {T("settings.terminalFg"), line({c.fg, themeColours})},
                               {QString(), c.currentLine}});
     // The theme changes at once, the language at the next start: said beside it.
-    QWidget *look = form({{T("settings.theme"), c.theme}, {T("settings.language"), line({c.language, Ui::faint(T("settings.afterRestart"))})}});
+    // The commands: the column of icons on the left, or a menu bar at the top as most programs have.
+    c.commands = new QComboBox;
+    c.commands->addItems({T("settings.commands.side"), T("settings.commands.menu")});
+    c.commands->setCurrentIndex(ui["menuBar"].toString() == "true" ? 1 : 0);
+    c.commands->setMinimumWidth(FIELD);
+    QWidget *look = form({{T("settings.theme"), c.theme},
+                          {T("settings.language"), line({c.language, Ui::faint(T("settings.afterRestart"))})},
+                          {T("settings.commands"), c.commands}});
     return page({group(T("settings.interface"), {look}),
                  group(T("settings.terminalLook"), {terminal, note(T("settings.terminalLook.note"))}),
                  group(T("settings.window"), window)});
@@ -891,6 +898,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
     auto compare = [=] { apply->setEnabled(c.state() != *saved); };
     QObject::connect(c.language, &QComboBox::currentIndexChanged, &d, compare);
     QObject::connect(c.theme, &QComboBox::currentIndexChanged, &d, compare);
+    QObject::connect(c.commands, &QComboBox::currentIndexChanged, &d, compare);
     QObject::connect(c.probe, &QComboBox::currentIndexChanged, &d, compare);
     for (QCheckBox *box : {c.types, c.lan, c.automatic, c.splash, c.carrierGrade, c.dock, c.currentLine})
         if (box) QObject::connect(box, &QCheckBox::toggled, &d, compare);
@@ -907,7 +915,9 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
                                                                             {"terminalFontSize", QString::number(c.size->value())},
                                                                             {"terminalBg", Choices::colourName(*c.bgColour)},
                                                                             {"terminalFg", Choices::colourName(*c.fgColour)},
-                                                                            {"terminalCurrentLine", c.currentLine->isChecked() ? "true" : "false"}}}});
+                                                                            {"terminalCurrentLine", c.currentLine->isChecked() ? "true" : "false"},
+                                                                            {"menuBar", c.commands->currentIndex() == 1 ? "true" : "false"}}}});
+        model->setMenuBar(c.commands->currentIndex() == 1);
         Splash::remember(c.splash->isChecked());
         Theme::remember(c.theme->currentData().toString());
         Theme::change(c.theme->currentData().toString());

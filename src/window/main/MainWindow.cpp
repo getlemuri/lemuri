@@ -19,6 +19,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QSystemTrayIcon>
 #include <QHBoxLayout>
@@ -27,6 +28,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProgressBar>
@@ -124,12 +126,15 @@ void MainWindow::layOut() {
         if (!r.isEmpty()) UpdateDialogs::offer(this->model, this, r);
     });
     outer->addWidget(titleBar);
+    menus = menuBar();
+    titleBar->setMenus(menus);
 
     auto *middle = new QHBoxLayout;
     middle->setSpacing(0);
-    middle->addWidget(activityBar());
+    activity = activityBar();
+    middle->addWidget(activity);
     // The panels, on the grey of the gaps: 3 px to the right and below, 3 px between them.
-    auto *panels = new QVBoxLayout;
+    panels = new QVBoxLayout;
     panels->setContentsMargins(0, 0, 3, 3);
     panels->setSpacing(0);
     horizontal = new QSplitter(Qt::Horizontal);
@@ -146,7 +151,65 @@ void MainWindow::layOut() {
     outer->addLayout(middle, 1);
     statusWidget = statusBar();
     outer->addWidget(statusWidget);
+    showCommands(false);
+    connect(model, &Model::menuBarChanged, this, &MainWindow::showCommands);
+}
 
+void MainWindow::showCommands(bool on) {
+    activity->setVisible(!on);
+    menus->setVisible(on);
+    // Without the activity bar the panels keep the same gap on the left as on the right.
+    panels->setContentsMargins(on ? 3 : 0, 0, 3, 3);
+}
+
+QWidget *MainWindow::menuBar() {
+    auto *bar = new QMenuBar;
+    bar->setNativeMenuBar(false);
+    // Each menu made again as it opens: what it offers follows the state (the vault, the terminal with the keyboard).
+    auto menu = [this, bar](const QString &title, std::function<void(QMenu *)> fill) {
+        QMenu *m = bar->addMenu(title);
+        connect(m, &QMenu::aboutToShow, this, [m, fill] {
+            m->clear();
+            fill(m);
+        });
+    };
+    // The entries of the activity bar, in its order: a menu where there is a choice, the command itself where not.
+    auto direct = [this, bar](const QString &title, std::function<void()> f) {
+        connect(bar->addAction(title), &QAction::triggered, this, f);
+    };
+    menu(T("menubar.hosts"), [this](QMenu *m) {
+        QAction *shown = m->addAction(T("menubar.hostColumn"), this, [this] { hostsButton->click(); });
+        shown->setCheckable(true);
+        shown->setChecked(!column->isHidden());
+        m->addSeparator();
+        m->addAction(T("hosts.add"), this, [this] { actions->newHost(""); });
+        m->addAction(T("folders.new"), this, [this] { actions->newFolder(""); });
+        m->addAction(T("sshImport.menu"), this, [this] { actions->sshImport(""); });
+    });
+    menu(T("menubar.console"), [this](QMenu *m) {
+        // The terminal that had the keyboard when the menu opened.
+        QPointer<TerminalView> t = qobject_cast<TerminalView *>(QApplication::focusWidget());
+        m->addAction(T("hosts.openConsole"), this, [this] { consoleButton->click(); });
+        m->addAction(T("menubar.localShell"), this, [this] { model->openLocal(); });
+        m->addSeparator();
+        QAction *copy = m->addAction(T("terminal.copy"), this, [t] { if (t) t->copySelection(); });
+        copy->setEnabled(t && t->hasSelection());
+        QAction *paste = m->addAction(T("terminal.paste"), this, [t] { if (t) t->pasteClipboard(); });
+        paste->setEnabled(t && !QApplication::clipboard()->text().isEmpty());
+    });
+    direct(T("menubar.team"), [this] { teamButton->click(); });
+    direct(T("menubar.ghost"), [this] { ghostButton->click(); });
+    // The servers last started and the launch groups, the same menu as the button's.
+    menu(T("menubar.recent"), [this](QMenu *m) {
+        // Its entries shown here: they stay its own (their commands go with it), so it is kept, hidden, until the
+        // next opening makes a new one.
+        for (QMenu *old : m->findChildren<QMenu *>(Qt::FindDirectChildrenOnly)) old->deleteLater();
+        QMenu *recent = actions->recentMenu();
+        recent->setParent(m, recent->windowFlags());
+        m->addActions(recent->actions());
+    });
+    direct(T("menubar.settings"), [this] { SettingsDialog::open(model, actions, this); });
+    return bar;
 }
 
 /** Ctrl+Shift+O, over the terminals too: the servers last started, to open one (the ghost window has its own). */
@@ -222,6 +285,7 @@ void MainWindow::prefs(const QJsonObject &ui) {
     // Closed unless opened last time.
     column->setVisible(ui["hostColumn"].toString() == "true");
     model->setTypesCommands(ui["terminalCommands"].toString() == "true");
+    model->setMenuBar(ui["menuBar"].toString() == "true");
     // The terminal's look chosen in the settings (empty: the theme's colours, the usual font).
     TerminalView::setLook(ui["terminalFont"].toString(), ui["terminalFontSize"].toString().toInt());
     TerminalView::setCurrentLine(ui["terminalCurrentLine"].toString("true") != "false");

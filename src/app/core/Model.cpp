@@ -654,6 +654,12 @@ void Model::setTypesCommands(bool on) {
     emit typesCommandsChanged(on);
 }
 
+void Model::setMenuBar(bool on) {
+    if (on == menuBar) return;
+    menuBar = on;
+    emit menuBarChanged(on);
+}
+
 Model::~Model() {
     for (Session *s : d.sessions + leaving) dispose(s);
 }

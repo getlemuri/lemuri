@@ -221,6 +221,9 @@ public:
     /** The "terminalCommands" setting, applied to every terminal (see TerminalView::setTypesCommands). */
     bool typesCommands() const { return typing; }
     void setTypesCommands(bool on);
+    /** The "menuBar" setting: the commands in a menu bar at the top (File, Edit...) instead of the activity bar. */
+    bool menuBarOn() const { return menuBar; }
+    void setMenuBar(bool on);
     /** The servers last started, the latest first (at most RECENT_HOSTS), still in the list; kept in the "ui" prefs. */
     QStringList recentHosts() const;
     void setRecentHosts(const QStringList &ids);
@@ -252,6 +255,7 @@ signals:
     void sessionsChanged();
     void sessionChanged(Session *s);
     void typesCommandsChanged(bool on);
+    void menuBarChanged(bool on);
     /** An error the user should see, from a request nobody else answers. */
     void warning(const QString &title, const QString &text);
 
@@ -295,6 +299,7 @@ private:
     Host local;
     int counter = 0;
     bool typing = false;
+    bool menuBar = false;
     /** Out of the list, deleted on the next turn (see drop); here until then, so that none is left if the model goes first. */
     QList<Session *> leaving;
 };

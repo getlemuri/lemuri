@@ -48,6 +48,8 @@ public:
     void setVersion(const QString &v);
     /** The yellow "!" next to the version while a newer one is out; empty tip hides it. */
     void setUpdate(const QString &tip);
+    /** The menu bar (File, Edit...), after the name and version; shown or hidden by whoever gives it. */
+    void setMenus(QWidget *menus);
 
 signals:
     void updateClicked();
@@ -62,6 +64,7 @@ private:
     IconButton *maximize;
     class QLabel *version;
     class QPushButton *newer;
+    class QHBoxLayout *row;
 };
 
 /** A panel with slightly rounded corners, on the grey of the gaps between panels. */
