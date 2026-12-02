@@ -608,11 +608,12 @@ struct Choices {
     }
     /** A colour as saved: #rrggbb, or empty for the theme's. */
     static QString colourName(const QColor &c) { return c.isValid() ? c.name() : QString(); }
-    /** A colour button: a swatch and its #rrggbb, or "Theme" when it is the theme's. */
-    static void showColour(QPushButton *b, const QColor &c) {
+    /** A colour button: a swatch and its #rrggbb; the theme's colour (`c` invalid) shown the same, "Theme" beside it in its tip. */
+    static void showColour(QPushButton *b, const QColor &c, const QColor &theme) {
+        b->setToolTip(c.isValid() ? QString() : T("settings.terminalThemeColour"));
         if (!c.isValid()) {
-            b->setIcon(QIcon());
-            b->setText(T("settings.terminalThemeColour"));
+            showColour(b, theme, theme);
+            b->setToolTip(T("settings.terminalThemeColour"));
             return;
         }
         QPixmap swatch(14, 14);
@@ -666,10 +667,15 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
     *c.fgColour = QColor(ui["terminalFg"].toString());
     c.bg = new QPushButton;
     c.fg = new QPushButton;
-    Choices::showColour(c.bg, *c.bgColour);
-    Choices::showColour(c.fg, *c.fgColour);
+    Choices::showColour(c.bg, *c.bgColour, Theme::themeTerminalBg());
+    Choices::showColour(c.fg, *c.fgColour, Theme::themeTerminalFg());
     for (QPushButton *b : {c.bg, c.fg}) b->setMinimumWidth(120);
     QPushButton *themeColours = new QPushButton(T("settings.terminalThemeColours"));
+    // Left to the theme: another theme, chosen above, shows its colours at once.
+    Theme::follow(c.bg, [&c] {
+        if (!c.bgColour->isValid()) Choices::showColour(c.bg, QColor(), Theme::themeTerminalBg());
+        if (!c.fgColour->isValid()) Choices::showColour(c.fg, QColor(), Theme::themeTerminalFg());
+    });
     c.currentLine = new QCheckBox(T("settings.terminalCurrentLine"));
     c.currentLine->setChecked(ui["terminalCurrentLine"].toString("true") != "false");
     // The picker starts from the colour in use: the chosen one, or the theme's.
@@ -678,7 +684,7 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
             QColor chosen = QColorDialog::getColor(colour->isValid() ? *colour : theme, b->window(), title);
             if (!chosen.isValid()) return;
             *colour = chosen;
-            Choices::showColour(b, chosen);
+            Choices::showColour(b, chosen, chosen);
             emit b->toggled(false);  // tells the buttons row that something changed
         });
     };
@@ -687,8 +693,8 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
     QObject::connect(themeColours, &QPushButton::clicked, themeColours, [=, &c] {
         *c.bgColour = QColor();
         *c.fgColour = QColor();
-        Choices::showColour(c.bg, QColor());
-        Choices::showColour(c.fg, QColor());
+        Choices::showColour(c.bg, QColor(), Theme::themeTerminalBg());
+        Choices::showColour(c.fg, QColor(), Theme::themeTerminalFg());
         emit c.bg->toggled(false);
     });
     QWidget *terminal = form({{T("settings.terminalFont"), c.font},

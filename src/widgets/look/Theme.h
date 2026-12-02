@@ -35,6 +35,9 @@ void change(const QString &id);
  * theme's. At once, as a change of theme, and kept across the changes.
  */
 void setTerminalColours(const QColor &bg, const QColor &fg);
+/** The theme's own terminal background and text, whatever the user chose over them. */
+QColor themeTerminalBg();
+QColor themeTerminalFg();
 /** The application's palette in the colours of the theme. */
 QPalette palette();
 /** Sets a style sheet with @names on a widget (or, null, on the application), set again at each change. */

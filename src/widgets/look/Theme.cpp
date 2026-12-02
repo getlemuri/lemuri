@@ -353,9 +353,13 @@ QString appSheet;
 std::vector<std::pair<QPointer<QObject>, std::function<void()>>> followers;
 /** The user's terminal colours (setTerminalColours); invalid: the theme's. */
 QColor userTerminalBg, userTerminalFg;
+/** The theme's, kept before the user's go over them. */
+QColor ownTerminalBg, ownTerminalFg;
 
 /** The theme's terminal colours, then the user's over them. */
 void userTerminal() {
+    ownTerminalBg = terminalBg;
+    ownTerminalFg = terminalFg;
     if (userTerminalBg.isValid()) terminalBg = userTerminalBg;
     if (userTerminalFg.isValid()) terminalFg = userTerminalFg;
 }
@@ -431,6 +435,14 @@ void setTerminalColours(const QColor &bg, const QColor &fg) {
     userTerminalFg = fg;
     apply(active);
     refresh();
+}
+
+QColor themeTerminalBg() {
+    return ownTerminalBg.isValid() ? ownTerminalBg : terminalBg;
+}
+
+QColor themeTerminalFg() {
+    return ownTerminalFg.isValid() ? ownTerminalFg : terminalFg;
 }
 
 QPalette palette() {
