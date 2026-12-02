@@ -12,6 +12,7 @@ find "$build" -name '*.gcda' -delete
 ctest --test-dir "$build" --output-on-failure > /dev/null
 python3 "$here/tests/core_test.py" --core "$build/lemuri-core" > /dev/null
 python3 "$here/tests/update_test.py" --core "$build/lemuri-core-testing" --package-core "$build/lemuri-core" > /dev/null
+python3 "$here/tests/transfer_test.py" --core "$build/lemuri-core-testing" --package-core "$build/lemuri-core" > /dev/null
 mkdir -p "$build/coverage"
 cd "$here"
 gcovr --root "$here" --filter 'backend/' --filter 'src/' --exclude '.*_autogen/.*' --object-directory "$build" \

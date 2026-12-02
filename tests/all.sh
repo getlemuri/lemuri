@@ -19,6 +19,9 @@ python3 "$here/tests/core_test.py" --core "$core" || failed+=(core_test)
 echo "== Package updates"
 # The fake GitHub needs the tests' backend; the package's one (the build's, or the unpacked one) must ignore it.
 python3 "$here/tests/update_test.py" --package-core "$core" || failed+=(update_test)
+echo "== Download limits"
+# Lower limits for the tests' backend; the package's one must keep its own.
+python3 "$here/tests/transfer_test.py" --package-core "$core" || failed+=(transfer_test)
 echo "== Sharing between two backends"
 python3 "$here/tests/team_test.py" --core "$core" || failed+=(team_test)
 echo "== Pictures"

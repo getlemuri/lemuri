@@ -4,6 +4,7 @@
 #include "base/config/I18n.h"
 #include "base/core/Params.h"
 #include "base/core/Runtime.h"
+#include "base/core/TestHooks.h"
 #include "sessions/terminals/LocalShell.h"
 #include "sessions/terminals/Sessions.h"
 #include "ssh/Sftp.h"
@@ -149,8 +150,14 @@ struct Survey {
     qint64 replaced = 0;
 };
 
-/** Asked before downloading more than this: a click on the wrong folder should not fill the disk. */
-constexpr qint64 ASK_FILES = 10'000;
+/**
+ * Asked before downloading more than this: a click on the wrong folder should not fill the disk. The tests' backend
+ * takes a lower count of files from LEMURI_TRANSFER_ASK_FILES (base/core/TestHooks.h).
+ */
+qint64 askFiles() {
+    static const qint64 n = TestHooks::number("LEMURI_TRANSFER_ASK_FILES", 10'000);
+    return n;
+}
 constexpr qint64 ASK_BYTES = 5LL * 1024 * 1024 * 1024;
 /** Left free on the disk, and allowed beyond what the server said (files that grew meanwhile). */
 constexpr qint64 SPARE_BYTES = 64LL * 1024 * 1024;
@@ -161,8 +168,11 @@ QString sizeText(qint64 bytes) {
 
 /** Folders deeper than this are not followed: nobody nests real files so deep, a server that lies does. */
 constexpr int MAX_DEPTH = 64;
-/** More names than this in one download: refused, it would take hours just to list them. */
-constexpr qint64 MAX_ENTRIES = 200'000;
+/** More names than this in one download: refused, it would take hours just to list them (tests: _MAX_ENTRIES). */
+qint64 maxEntries() {
+    static const qint64 n = TestHooks::number("LEMURI_TRANSFER_MAX_ENTRIES", 200'000);
+    return n;
+}
 
 void survey(Sftp &c, const QString &path, const QString &dest, int depth, Survey &s) {
     Sftp::Attrs a = c.lstat(path);
@@ -175,7 +185,7 @@ void survey(Sftp &c, const QString &path, const QString &dest, int depth, Survey
     }
     if (depth >= MAX_DEPTH) throw Fail{I18n::t("transfer.download.tooDeep", MAX_DEPTH)};
     for (const Sftp::Entry &e : c.list(path)) {
-        if (++s.files > MAX_ENTRIES) throw Fail{I18n::t("transfer.download.tooMany", MAX_ENTRIES)};
+        if (++s.files > maxEntries()) throw Fail{I18n::t("transfer.download.tooMany", maxEntries())};
         s.files--;
         if (!Sftp::safeLocalName(e.name)) continue;
         QString inside = Sftp::join(path, e.name), there = dest + "/" + e.name;
@@ -552,7 +562,7 @@ QJsonObject Transfers::download(const QJsonObject &m) {
         if (!k.cancelled && here.isDir() && s.replaced > 0
             && !confirm(title, I18n::t("transfer.download.merge", target, s.replaced), I18n::t("transfer.download.mergeAction")))
             k.cancelled = true;
-        if (!k.cancelled && (s.files > ASK_FILES || s.bytes > ASK_BYTES)
+        if (!k.cancelled && (s.files > askFiles() || s.bytes > ASK_BYTES)
             && !confirm(title, I18n::t("transfer.download.large", name, s.files, sizeText(s.bytes)), title))
             k.cancelled = true;
         if (k.cancelled) return I18n::t("transfer.download.cancelled");

@@ -141,8 +141,9 @@ if(NOT APPLE)
     target_link_libraries(lemuri-backend-parts PUBLIC util)  # forkpty
 endif()
 # The updater installs as root: the package's backend has no way to give it another server, other keys or another
-# install command. Only the tests' backend (lemuri-core-testing) reads them from LEMURI_UPDATE_API, _SIGNERS, _INSTALL.
-add_library(lemuri-backend STATIC backend/updates/Updates.cpp)
+# install command. Only the tests' backend (lemuri-core-testing) reads them from LEMURI_UPDATE_API, _SIGNERS, _INSTALL,
+# and lower download limits from LEMURI_TRANSFER_*: base/core/TestHooks.h.
+add_library(lemuri-backend STATIC backend/updates/Updates.cpp backend/base/core/TestHooks.cpp)
 target_compile_options(lemuri-backend PRIVATE ${LEMURI_WARNINGS})
 # LEMURI_SELF_UPDATE OFF: for packages that a package manager updates (apt from a PPA or the archive, Flatpak...).
 # The app still says when a new version is out, if asked or if the daily check is turned on, but never installs it.
@@ -169,7 +170,7 @@ if(LEMURI_TESTS)
         set_tests_properties(${t} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
     # The backend's own pieces, without the app.
-    add_library(lemuri-backend-testing STATIC backend/updates/Updates.cpp)
+    add_library(lemuri-backend-testing STATIC backend/updates/Updates.cpp backend/base/core/TestHooks.cpp)
     target_compile_options(lemuri-backend-testing PRIVATE ${LEMURI_WARNINGS})
     target_compile_definitions(lemuri-backend-testing PRIVATE LEMURI_TEST_HOOKS)
     target_link_libraries(lemuri-backend-testing PUBLIC lemuri-backend-parts)

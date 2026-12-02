@@ -54,6 +54,7 @@ jobs:
           ctest --test-dir build --output-on-failure
           python3 tests/core_test.py
           python3 tests/update_test.py
+          python3 tests/transfer_test.py
       - name: Package
         id: package
         run: |

@@ -1,5 +1,6 @@
 #include "updates/Updates.h"
 
+#include "base/core/TestHooks.h"
 #include "base/core/Error.h"
 #include "base/config/I18n.h"
 #include "base/core/Params.h"
@@ -191,24 +192,9 @@ int Versions::compare(const QString &a, const QString &b) {
 
 // ── The package ──
 
-namespace {
-/**
- * What the tests put in place of GitHub, the release keys and apt (LEMURI_UPDATE_API, _SIGNERS, _INSTALL). Only in
- * the tests' backend (lemuri-core-testing): in the package these are always empty, whatever the environment says.
- */
-QString testHook(const char *name) {
-#if defined(LEMURI_TEST_HOOKS)
-    return qEnvironmentVariable(name);
-#else
-    Q_UNUSED(name);
-    return QString();
-#endif
-}
-}  // namespace
-
 PackageUpdater::PackageUpdater()
-    : api(testHook("LEMURI_UPDATE_API").isEmpty() ? LATEST : testHook("LEMURI_UPDATE_API")),
-      testing(!testHook("LEMURI_UPDATE_INSTALL").isEmpty()) {}
+    : api(TestHooks::text("LEMURI_UPDATE_API").isEmpty() ? LATEST : TestHooks::text("LEMURI_UPDATE_API")),
+      testing(!TestHooks::text("LEMURI_UPDATE_INSTALL").isEmpty()) {}
 
 QString PackageUpdater::current() const {
     QString v = QStringLiteral(LEMURI_VERSION);
@@ -273,7 +259,7 @@ QString PackageUpdater::blocker() const {
 
 /** The allowed signers (ssh-keygen format) without comments; empty if there are none. */
 QString PackageUpdater::signers() const {
-    QString path = testHook("LEMURI_UPDATE_SIGNERS");
+    QString path = TestHooks::text("LEMURI_UPDATE_SIGNERS");
     QFile f(path.isEmpty() ? QString(":/lemuri/package-signers") : path);
     if (!f.open(QIODevice::ReadOnly)) return "";
     QString all;
@@ -333,7 +319,7 @@ void PackageUpdater::install(const Release &r, const InstallProgress &progress) 
     // The package's helper checks it all again as root, on a copy no process of the user can change (see
     // packaging/linux/lemuri-install), then installs it.
     progress.step(InstallProgress::INSTALL, I18n::t("update.step.install"), I18n::t("update.detail.password"));
-    QString install = testHook("LEMURI_UPDATE_INSTALL");
+    QString install = TestHooks::text("LEMURI_UPDATE_INSTALL");
     QStringList c = install.isEmpty() ? QStringList{"pkexec", HOME + "/bin/lemuri-install"} : install.split(' ', Qt::SkipEmptyParts);
     c << file << sig << r.version;
     progress.log("$ " + c.join(' '));

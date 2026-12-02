@@ -35,6 +35,8 @@ jobs:
         run: python3 tests/core_test.py
       - name: Package updates (fake GitHub)
         run: python3 tests/update_test.py
+      - name: Download limits
+        run: python3 tests/transfer_test.py
       - name: Sharing between two backends
         run: python3 tests/team_test.py
       - name: A picture of every page
