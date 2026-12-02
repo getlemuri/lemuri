@@ -89,8 +89,9 @@ remains, with which the CI checks that an installed app starts and draws.
 The PPA (`ppa:al-redai/lemuri`, built by Launchpad for the supported Ubuntu releases) gets it from
 `packaging/ppa.sh`: after the release's tag, it makes one source package per series from the tagged tree, with
 versions like `0.1.3-1~ppa1~noble1` (newer than the GitHub .deb, so apt replaces it), signs them with the uploader's
-OpenPGP key and uploads them with dput. `-n 2` uploads the same release again; with no key it only builds, unsigned,
-and `-b` also builds the binary package here as a check. Users install it with:
+OpenPGP key and uploads them with dput. Before uploading, it builds each one with sbuild in a clean chroot of its
+series, as Launchpad will, and uploads nothing if one fails (`-c` runs only that check; `-S` skips it). `-n 2`
+uploads the same release again; with no key it only builds, unsigned, and `-b` also builds the binary package here. Users install it with:
 
     sudo add-apt-repository ppa:al-redai/lemuri
     sudo apt install lemuri
