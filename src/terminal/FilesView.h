@@ -9,8 +9,8 @@ class Session;
 class FilesSide;
 
 /**
- * The files of a terminal's server next to those of this computer, in place of the terminal: this computer on the
- * left, the server on the right, each with its folder, its list and its commands. A double click on a folder opens
+ * The files of a terminal's server next to those of this computer, in a drawer lowered over the top of the terminal
+ * (the console's Slot): this computer on the left, the server on the right, each with its folder, its list and its commands. A double click on a folder opens
  * it; on a file, or dragging files from one side to the other, copies them across (over SFTP, as the transfers of
  * the terminal). The server side starts in the folder the shell is in.
  */

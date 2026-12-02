@@ -24,8 +24,10 @@
 #include <QMenu>
 #include <QPainter>
 #include <QLinearGradient>
+#include <QMouseEvent>
 #include <QPainterPath>
 #include <QPlainTextEdit>
+#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSplitter>
@@ -33,6 +35,7 @@
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace {
 bool inside(const QString &p, const QString &folder) {
@@ -906,10 +909,42 @@ protected:
     }
 };
 
+/** The bottom edge of the files drawer: dragged up or down, it gives the files more or less of the terminal. */
+class DrawerEdge : public QWidget {
+public:
+    DrawerEdge(std::function<void(int globalY)> dragged, std::function<void()> released)
+        : dragged(std::move(dragged)), released(std::move(released)) {
+        setCursor(Qt::SizeVerCursor);
+        setFixedHeight(6);
+        setAttribute(Qt::WA_StyledBackground);
+        setObjectName("drawerEdge");
+        Theme::style(this, "#drawerEdge { background: @border; } #drawerEdge:hover { background: @edge; }");
+        setToolTip(T("files.drawer.drag"));
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *e) override { e->accept(); }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (e->buttons() & Qt::LeftButton) dragged(int(e->globalPosition().y()));
+    }
+    void mouseReleaseEvent(QMouseEvent *) override { released(); }
+
+private:
+    std::function<void(int)> dragged;
+    std::function<void()> released;
+};
+
 class Slot : public QWidget {
 public:
-    Slot(QWidget *view, QWidget *bar, Connecting *cover, TerminalView *terminal, bool synced, bool ghost)
-        : view(view), bar(bar), cover(cover), terminal(terminal) {
+    /**
+     * `files`, if given, is a drawer lowered over the top of the terminal: it slides down when `slide`, the first
+     * time it shows, and takes the share of the terminal's height the session keeps. The terminal then fits in what
+     * is left below it, so its prompt stays in sight; it is resized once the drawer stops (not at every step of the
+     * slide or of a drag, each of which would resize the shell on the server).
+     */
+    Slot(QWidget *view, QWidget *bar, Connecting *cover, TerminalView *terminal, bool synced, bool ghost,
+         Session *session = nullptr, QWidget *files = nullptr, bool slide = false)
+        : view(view), bar(bar), cover(cover), terminal(terminal), session(session), sliding(slide) {
         setAttribute(Qt::WA_StyledBackground);
         setObjectName("slot");
         QString bg = ghost ? "transparent" : "@terminalBg";
@@ -919,10 +954,31 @@ public:
         l->setContentsMargins(pad, pad, pad, pad);
         l->setSpacing(0);
         l->addWidget(bar);
+        if (files) {
+            room = new QWidget;
+            room->setFixedHeight(0);
+            l->addWidget(room);
+        }
         l->addWidget(view, 1);
         // The files view keeps its own sheet.
         if (qobject_cast<TerminalView *>(view)) Theme::style(view, "border: none;");
         cover->setParent(this);
+        if (files) {
+            // Opaque even in ghost mode: lists over the text of a see-through terminal could not be read.
+            drawer = new QWidget(this);
+            drawer->setObjectName("filesDrawer");
+            drawer->setAttribute(Qt::WA_StyledBackground);
+            Theme::style(drawer, ghost ? "#filesDrawer { background: rgba(12, 14, 16, 0.94); }" : "#filesDrawer { background: @bg; }");
+            auto *dl = new QVBoxLayout(drawer);
+            dl->setContentsMargins(0, 0, 0, 0);
+            dl->setSpacing(0);
+            dl->addWidget(files, 1);
+            dl->addWidget(new DrawerEdge([this](int y) { drag(y); }, [this] {
+                held = false;
+                settle();
+            }));
+            drawer->setGeometry(0, 0, 0, 0);
+        }
         frame = new FocusFrame(this);
     }
 
@@ -940,20 +996,73 @@ public:
 protected:
     void resizeEvent(QResizeEvent *) override {
         // Over the terminal only: the band stays usable while it connects.
-        QRect in = rect().marginsRemoved(layout()->contentsMargins());
-        in.setTop(in.top() + bar->sizeHint().height());
+        QRect in = inside();
+        if (drawer) {
+            if (sliding && !animation) slideDown();
+            else if (!sliding && !held) settle();
+            drawer->raise();
+        }
         cover->setGeometry(in);
         cover->raise();
-        // The glow on the terminal alone, not on the band above it.
-        frame->setGeometry(in);
+        // The glow on the terminal alone, not on the band above it nor on the drawer.
+        frame->setGeometry(in.adjusted(0, room ? room->minimumHeight() : 0, 0, 0));
         frame->raise();
         if (auto *t = qobject_cast<TerminalView *>(view)) t->setScrollTop(0);
     }
 
 private:
+    /** Where the terminal is: below the band, inside the border of a synced tab. */
+    QRect inside() const {
+        QRect in = rect().marginsRemoved(layout()->contentsMargins());
+        in.setTop(in.top() + bar->sizeHint().height());
+        return in;
+    }
+
+    /** The drawer's place: its share of the terminal, leaving at least a few lines of the terminal below it. */
+    QRect drawn(const QRect &in) const {
+        int most = std::max(0, in.height() - 60);
+        int h = std::clamp(int(in.height() * session->filesShare), std::min(160, most), most);
+        return QRect(in.topLeft(), QSize(in.width(), h));
+    }
+
+    void slideDown() {
+        QRect to = drawn(inside());
+        animation = new QPropertyAnimation(drawer, "geometry", this);
+        animation->setDuration(180);
+        animation->setEasingCurve(QEasingCurve::OutCubic);
+        animation->setStartValue(QRect(to.topLeft(), QSize(to.width(), 0)));
+        animation->setEndValue(to);
+        connect(animation, &QPropertyAnimation::finished, this, [this] {
+            sliding = false;
+            settle();
+        });
+        animation->start();
+    }
+
+    /** The drawer where it belongs, and the terminal in the room left below it. */
+    void settle() {
+        QRect to = drawn(inside());
+        drawer->setGeometry(to);
+        room->setFixedHeight(to.height());
+        frame->setGeometry(inside().adjusted(0, to.height(), 0, 0));
+    }
+
+    void drag(int globalY) {
+        QRect in = inside();
+        if (in.height() <= 0 || sliding) return;
+        held = true;
+        int y = mapFromGlobal(QPoint(0, globalY)).y() - in.top();
+        session->filesShare = std::clamp(double(y) / in.height(), 0.2, 0.9);
+        drawer->setGeometry(drawn(in));
+    }
+
     QWidget *view, *bar;
     Connecting *cover;
     TerminalView *terminal;
+    Session *session;
+    QWidget *drawer = nullptr, *room = nullptr;
+    QPropertyAnimation *animation = nullptr;
+    bool sliding, held = false;
     FocusFrame *frame = nullptr;
 };
 }  // namespace
@@ -1189,17 +1298,23 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
     row->addWidget(title);
     row->addWidget(right, 1);
     auto *cover = new Connecting(model, s, nullptr);
-    // The files of this computer and of the server, in place of the terminal; see-through too in ghost mode.
-    QWidget *content = s->view;
+    // The files of this computer and of the server, in a drawer lowered over the top of the terminal; it slides down
+    // only when it opens, not each time the consoles are laid out again.
+    QWidget *drawer = nullptr;
+    bool slide = false;
     if (s->showFiles && s->hostId != Host::LOCAL) {
         if (!s->files) s->files = new FilesView(model, s);
         static_cast<FilesView *>(s->files.data())->setGhost(ghost);
-        content = s->files;
-        s->view->hide();
+        drawer = s->files;
+        slide = !drawer->property("open").toBool();
+        drawer->setProperty("open", true);
+        drawer->show();
+    } else if (s->files) {
+        s->files->setProperty("open", false);
     }
-    content->show();
+    s->view->show();
     TerminalView *view = s->view;
-    auto *sl = new Slot(content, bar, cover, view, synced, ghost);
+    auto *sl = new Slot(s->view, bar, cover, view, synced, ghost, s, drawer, slide);
     // It stays on the last terminal typed in while the keyboard is elsewhere (the tree, another window).
     if (view->hasFocus()) sl->typing(view);
     connect(qApp, &QApplication::focusChanged, sl, [sl](QWidget *, QWidget *now) { sl->typing(now); });

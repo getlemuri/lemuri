@@ -831,9 +831,9 @@ QList<QWidget *> Actions::terminalButtons(Session *s) {
     // The host's name first; not on a shell of this computer, where the title in the middle says enough.
     if (!local) out << hostBadge(h ? h->name : s->title);
     if (!local && h) out << terminalAction("summary", T("console.summaryOf", h->name), false, [this, id] { model->select(Position::HostItem, id); });
-    // The files of this computer and of the server in place of the terminal; the same button brings the terminal back.
+    // The files of this computer and of the server, lowered over the top of the terminal; the same button raises them.
     if (!local && h)
-        out << terminalAction(s->showFiles ? "terminal" : "folder", T(s->showFiles ? "files.back" : "files.show"), false, [this, s] {
+        out << terminalAction("folder", T(s->showFiles ? "files.back" : "files.show"), false, [this, s] {
             QTimer::singleShot(0, model, [m = model, s] {
                 if (m->sessions().contains(s)) m->setShowFiles(s, !s->showFiles);
             });

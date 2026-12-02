@@ -82,9 +82,11 @@ public:
     QPointer<TerminalView> view;
     /** Closed by the app (tab closed, disconnect): its end is not an "exit" typed in the shell. */
     bool stopped = false;
-    /** The files of this computer and of the server, shown in place of the terminal (see FilesView). */
+    /** The files of this computer and of the server, in a drawer lowered over the top of the terminal (FilesView). */
     bool showFiles = false;
     QPointer<QWidget> files;
+    /** How much of the terminal's height the drawer covers, as dragged by its bottom edge. */
+    double filesShare = 0.6;
 
     Session *owner() const { return own; }
     Session *tab() { return own ? own : this; }

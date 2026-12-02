@@ -11,6 +11,9 @@ What changes for users, version by version. The format follows [Keep a Changelog
   `lemuri --ssh` with no name lists the servers, and part of a name is enough when only one server matches it.
 
 ### Changed
+- The files of this computer and of the server no longer take the terminal's place: the folder button lowers them
+  over the top of the terminal like a drawer, and the terminal goes on below them, its prompt in sight. Dragging the
+  drawer's bottom edge gives the files more or less room; the same button raises them again.
 - Faster file transfers: downloads keep up to 4 MB asked for at once instead of waiting for each 32 KB, about ten
   times faster on a distant server (from 0.7 to 8–10 MB/s at 40 ms), as fast as OpenSSH's sftp. Uploads too where
   the system's libssh is 0.11 or later; with libssh 0.10 (Ubuntu 24.04) they go as before.
