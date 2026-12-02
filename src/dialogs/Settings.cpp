@@ -360,165 +360,206 @@ void BackupDialogs::importFrom(Model *model, Actions *actions, QWidget *parent) 
 
 // ── Updates ──
 
-void UpdateDialogs::offer(Model *model, QWidget *parent, const QJsonObject &r) {
+namespace {
+enum class Answer { Install, Skip, Later };
+
+/** The offer: what is new, and install it, skip this version or decide later. Install only if nothing blocks it. */
+Answer ask(Model *model, QWidget *parent, const QJsonObject &r, const QJsonValue &blocker) {
+    FramedDialog d(parent, T("update.title", r["tag"].toString()));
+    d.body()->addWidget(new QLabel(T("update.current", model->version())));
+    d.body()->addWidget(new QLabel(T("update.whatsNew")));
+    auto *notes = new QPlainTextEdit(readable(r["notes"].toString()));
+    notes->setReadOnly(true);
+    notes->setMinimumSize(560, 280);
+    d.body()->addWidget(notes);
+    // Updated by a package manager: said as it is; any other reason comes with what to do by hand.
+    QString reason = blocker.toString();
+    if (blocker.isString()) d.body()->addWidget(note(reason == T("update.blocker.packageManager") ? reason : T("update.manual", reason)));
+    QPushButton *page = d.addButton(T("update.page"), true);
+    QObject::connect(page, &QPushButton::clicked, &d, [r] { QDesktopServices::openUrl(QUrl(r["url"].toString())); });
+    QPushButton *skip = d.addButton(T("update.skip"));
+    Answer answer = Answer::Later;
+    QObject::connect(skip, &QPushButton::clicked, &d, [&] {
+        answer = Answer::Skip;
+        d.reject();
+    });
+    QPushButton *later = d.addButton(T("update.later"));
+    QObject::connect(later, &QPushButton::clicked, &d, &QDialog::reject);
+    QPushButton *update = d.addButton(T("update.install"));
+    update->setProperty("kind", "primary");
+    update->setEnabled(!blocker.isString());
+    QObject::connect(update, &QPushButton::clicked, &d, &QDialog::accept);
+    return d.exec() == QDialog::Accepted ? Answer::Install : answer;
+}
+
+/** The top of the install window: what happens now, a bar, and the four steps one under the other with their marks. */
+struct Progress {
+    QLabel *now = nullptr;
+    QProgressBar *bar = nullptr;
+    QList<UpdateStep *> steps;
+
+    void colour(const char *c) const {
+        Theme::style(bar, QString("QProgressBar { background: @control; border: none; border-radius: 3px; }"
+                                  "QProgressBar::chunk { background: @%1; border-radius: 3px; }").arg(c));
+    }
+    bool has(int i) const { return i >= 0 && i < steps.size(); }
+    void started(int i, const QString &step, const QString &detail) const {
+        steps[i]->set(UpdateStep::Now, step, detail);
+        now->setText(step);
+        bar->setValue(2 * i + 1);
+    }
+    void finished(int i, const QString &detail) const {
+        steps[i]->set(UpdateStep::Done, {}, detail);
+        bar->setValue(2 * (i + 1));
+    }
+};
+
+Progress progress(FramedDialog *w, const QString &version) {
+    Progress p;
+    p.now = new QLabel(T("update.wait"));
+    p.now->setWordWrap(true);
+    Theme::style(p.now, "font-size: 15px; font-weight: bold;");
+    w->body()->addWidget(p.now);
+    p.bar = new QProgressBar;
+    p.bar->setRange(0, 4 * 2);
+    p.bar->setValue(0);
+    p.bar->setTextVisible(false);
+    p.bar->setFixedHeight(6);
+    p.colour("accent");
+    w->body()->addWidget(p.bar);
+    auto *list = new QVBoxLayout;
+    list->setSpacing(10);
+    for (const QString &label : {T("update.step.download", "lemuri " + version), T("update.step.verify"),
+                                 T("update.step.install"), T("update.step.ready")}) {
+        auto *row = new UpdateStep(label);
+        p.steps.append(row);
+        list->addWidget(row);
+    }
+    w->body()->addLayout(list);
+    return p;
+}
+
+/** The details, as in Synaptic: the lines of the download, the signature and apt in a terminal of their own. */
+struct Details {
+    QToolButton *more = nullptr;
+    QPlainTextEdit *log = nullptr;
+
+    void line(const QString &text, const QColor &colour = QColor()) const {
+        QTextCharFormat f;
+        if (colour.isValid()) f.setForeground(colour);
+        QTextCursor c(log->document());
+        c.movePosition(QTextCursor::End);
+        if (!log->document()->isEmpty()) c.insertBlock();
+        c.insertText(text, f);
+        log->verticalScrollBar()->setValue(log->verticalScrollBar()->maximum());
+    }
+};
+
+Details details(FramedDialog *w) {
+    Details d;
+    d.more = new QToolButton;
+    d.more->setText(T("update.details"));
+    d.more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    d.more->setArrowType(Qt::DownArrow);
+    d.more->setCheckable(true);
+    d.more->setChecked(true);
+    d.more->setAutoRaise(true);
+    Theme::style(d.more, "QToolButton { color: @topFaint; border: none; padding: 2px 0; }");
+    w->body()->addWidget(d.more, 0, Qt::AlignLeft);
+    d.log = new QPlainTextEdit;
+    d.log->setReadOnly(true);
+    d.log->setMaximumBlockCount(5000);
+    d.log->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    d.log->setMinimumHeight(200);
+    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    mono.setPointSizeF(std::max(8.0, QFont().pointSizeF() - 1));
+    d.log->setFont(mono);
+    Theme::style(d.log, "QPlainTextEdit { background: @terminalBg; color: @terminalFg; border: 1px solid @border;"
+                        " border-radius: 6px; padding: 6px; }");
+    w->body()->addWidget(d.log, 1);
+    QObject::connect(d.more, &QToolButton::toggled, w, [w, d](bool on) {
+        d.more->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
+        d.log->setVisible(on);
+        w->adjustSize();
+    });
+    return d;
+}
+
+/** The install window: follows the backend's steps and lines until update.install answers, then offers the restart. */
+void install(Model *model, QWidget *parent, const QJsonObject &r) {
     QString tag = r["tag"].toString();
+    auto *w = new FramedDialog(parent, T("update.installing", tag));
+    w->setAttribute(Qt::WA_DeleteOnClose);
+    w->setMinimumWidth(600);
+    QPointer<FramedDialog> guard = w;
+    auto refit = [guard] {
+        QTimer::singleShot(0, guard, [guard] { if (guard) guard->fitTexts(); });
+    };
+    Progress p = progress(w, r["version"].toString());
+    Details d = details(w);
+    QLabel *wait = note(T("update.wait.note"));
+    w->body()->addWidget(wait);
+    QPushButton *close = w->addButton(T("common.close"));
+    close->setEnabled(false);
+    QObject::connect(close, &QPushButton::clicked, w, &QDialog::reject);
+
+    auto current = std::make_shared<int>(-1);
+    QMetaObject::Connection c = QObject::connect(model->backend(), &Backend::event, w,
+                                                 [=](const QString &e, const QJsonObject &m) {
+        if (!guard) return;
+        int i = m["index"].toInt(-1);
+        if (e == "updateStep" && p.has(i)) {
+            *current = i;
+            p.started(i, m["step"].toString(), m["detail"].toString());
+            refit();
+        } else if (e == "updateStepDone" && p.has(i)) {
+            p.finished(i, m["detail"].toString());
+            refit();
+        } else if (e == "updateLog") {
+            QString l = m["line"].toString();
+            d.line(l, l.startsWith("$ ") ? Theme::infoText : l.startsWith("E: ") ? Theme::errorText : l.startsWith("W: ") ? Theme::warn : QColor());
+        }
+    });
+    model->request("update.install", {}, [=](const QJsonValue &) {
+        if (!guard) return;
+        QObject::disconnect(c);
+        p.steps.last()->set(UpdateStep::Done, {}, {});
+        p.bar->setValue(p.bar->maximum());
+        p.colour("ok");
+        p.now->setText(T("update.done", tag));
+        wait->hide();
+        // The backend starts the new copy once this one has ended (the installed package: /usr/bin/lemuri).
+        QPushButton *quit = guard->addButton(T("update.restart"));
+        quit->setProperty("kind", "primary");
+        QObject::connect(quit, &QPushButton::clicked, qApp, [model] {
+            model->request("update.restart", {}, [](const QJsonValue &) { QApplication::quit(); },
+                           [](const QString &) { QApplication::quit(); });
+        });
+        close->setEnabled(true);
+        refit();
+    }, [=](const QString &why) {
+        if (!guard) return;
+        QObject::disconnect(c);
+        if (*current >= 0) p.steps[*current]->set(UpdateStep::Failed, {}, why);
+        p.colour("failure");
+        p.now->setText(T("update.failed"));
+        wait->hide();
+        d.line(why, Theme::errorText);
+        d.more->setChecked(true);
+        close->setEnabled(true);
+        refit();
+    });
+    w->open();
+}
+}  // namespace
+
+void UpdateDialogs::offer(Model *model, QWidget *parent, const QJsonObject &r) {
     model->request("update.blocker", {}, [=](const QJsonValue &blocker) {
-        FramedDialog d(parent, T("update.title", tag));
-        d.body()->addWidget(new QLabel(T("update.current", model->version())));
-        d.body()->addWidget(new QLabel(T("update.whatsNew")));
-        auto *notes = new QPlainTextEdit(readable(r["notes"].toString()));
-        notes->setReadOnly(true);
-        notes->setMinimumSize(560, 280);
-        d.body()->addWidget(notes);
-        // Updated by a package manager: said as it is; any other reason comes with what to do by hand.
-        QString reason = blocker.toString();
-        if (blocker.isString()) d.body()->addWidget(note(reason == T("update.blocker.packageManager") ? reason : T("update.manual", reason)));
-        QPushButton *page = d.addButton(T("update.page"), true);
-        QObject::connect(page, &QPushButton::clicked, &d, [r] { QDesktopServices::openUrl(QUrl(r["url"].toString())); });
-        QPushButton *skip = d.addButton(T("update.skip"));
-        int choice = 0;
-        QObject::connect(skip, &QPushButton::clicked, &d, [&] {
-            choice = 1;
-            d.reject();
-        });
-        QPushButton *later = d.addButton(T("update.later"));
-        QObject::connect(later, &QPushButton::clicked, &d, &QDialog::reject);
-        QPushButton *update = d.addButton(T("update.install"));
-        update->setProperty("kind", "primary");
-        update->setEnabled(!blocker.isString());
-        QObject::connect(update, &QPushButton::clicked, &d, &QDialog::accept);
-        if (d.exec() != QDialog::Accepted) {
-            if (choice == 1) model->request("update.skip", {{"version", r["version"]}});
-            else model->request("update.later");
-            return;
+        switch (ask(model, parent, r, blocker)) {
+        case Answer::Install: install(model, parent, r); break;
+        case Answer::Skip: model->request("update.skip", {{"version", r["version"]}}); break;
+        case Answer::Later: model->request("update.later"); break;
         }
-        // The steps one under the other, each with its mark, and below what runs (apt above all), as it comes.
-        auto *w = new FramedDialog(parent, T("update.installing", tag));
-        w->setAttribute(Qt::WA_DeleteOnClose);
-        w->setMinimumWidth(600);
-        QPointer<FramedDialog> guard = w;
-        auto refit = [guard] {
-            QTimer::singleShot(0, guard, [guard] { if (guard) guard->fitTexts(); });
-        };
-        QLabel *now = new QLabel(T("update.wait"));
-        now->setWordWrap(true);
-        Theme::style(now, "font-size: 15px; font-weight: bold;");
-        w->body()->addWidget(now);
-        auto *bar = new QProgressBar;
-        bar->setRange(0, 4 * 2);
-        bar->setValue(0);
-        bar->setTextVisible(false);
-        bar->setFixedHeight(6);
-        auto barColour = [bar](const char *c) {
-            Theme::style(bar, QString("QProgressBar { background: @control; border: none; border-radius: 3px; }"
-                                                  "QProgressBar::chunk { background: @%1; border-radius: 3px; }").arg(c));
-        };
-        barColour("accent");
-        w->body()->addWidget(bar);
-
-        auto steps = std::make_shared<QList<UpdateStep *>>();
-        auto *list = new QVBoxLayout;
-        list->setSpacing(10);
-        for (const QString &label : {T("update.step.download", "lemuri " + r["version"].toString()), T("update.step.verify"),
-                                     T("update.step.install"), T("update.step.ready")}) {
-            auto *row = new UpdateStep(label);
-            steps->append(row);
-            list->addWidget(row);
-        }
-        w->body()->addLayout(list);
-
-        // The details, as in Synaptic: the lines of the download, the signature and apt in a terminal of their own.
-        auto *more = new QToolButton;
-        more->setText(T("update.details"));
-        more->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        more->setArrowType(Qt::DownArrow);
-        more->setCheckable(true);
-        more->setChecked(true);
-        more->setAutoRaise(true);
-        Theme::style(more, "QToolButton { color: @topFaint; border: none; padding: 2px 0; }");
-        w->body()->addWidget(more, 0, Qt::AlignLeft);
-        auto *log = new QPlainTextEdit;
-        log->setReadOnly(true);
-        log->setMaximumBlockCount(5000);
-        log->setLineWrapMode(QPlainTextEdit::WidgetWidth);
-        log->setMinimumHeight(200);
-        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        mono.setPointSizeF(std::max(8.0, QFont().pointSizeF() - 1));
-        log->setFont(mono);
-        Theme::style(log, "QPlainTextEdit { background: @terminalBg; color: @terminalFg; border: 1px solid @border;"
-                                      " border-radius: 6px; padding: 6px; }");
-        w->body()->addWidget(log, 1);
-        QObject::connect(more, &QToolButton::toggled, w, [=](bool on) {
-            more->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
-            log->setVisible(on);
-            if (guard) guard->adjustSize();
-        });
-        auto line = [log](const QString &text, const QColor &colour = QColor()) {
-            QTextCharFormat f;
-            if (colour.isValid()) f.setForeground(colour);
-            QTextCursor c(log->document());
-            c.movePosition(QTextCursor::End);
-            if (!log->document()->isEmpty()) c.insertBlock();
-            c.insertText(text, f);
-            log->verticalScrollBar()->setValue(log->verticalScrollBar()->maximum());
-        };
-
-        QLabel *wait = note(T("update.wait.note"));
-        w->body()->addWidget(wait);
-        QPushButton *close = w->addButton(T("common.close"));
-        close->setEnabled(false);
-        QObject::connect(close, &QPushButton::clicked, w, &QDialog::reject);
-
-        auto current = std::make_shared<int>(-1);
-        QMetaObject::Connection c = QObject::connect(model->backend(), &Backend::event, w,
-                                                     [=](const QString &e, const QJsonObject &m) {
-            if (!guard) return;
-            int i = m["index"].toInt(-1);
-            if (e == "updateStep" && i >= 0 && i < steps->size()) {
-                *current = i;
-                steps->at(i)->set(UpdateStep::Now, m["step"].toString(), m["detail"].toString());
-                now->setText(m["step"].toString());
-                bar->setValue(2 * i + 1);
-                refit();
-            } else if (e == "updateStepDone" && i >= 0 && i < steps->size()) {
-                steps->at(i)->set(UpdateStep::Done, {}, m["detail"].toString());
-                bar->setValue(2 * (i + 1));
-                refit();
-            } else if (e == "updateLog") {
-                QString l = m["line"].toString();
-                line(l, l.startsWith("$ ") ? Theme::infoText : l.startsWith("E: ") ? Theme::errorText : l.startsWith("W: ") ? Theme::warn : QColor());
-            }
-        });
-        model->request("update.install", {}, [=](const QJsonValue &) {
-            if (!guard) return;
-            QObject::disconnect(c);
-            steps->last()->set(UpdateStep::Done, {}, {});
-            bar->setValue(bar->maximum());
-            barColour("ok");
-            now->setText(T("update.done", tag));
-            wait->hide();
-            // The backend starts the new copy once this one has ended (the installed package: /usr/bin/lemuri).
-            QPushButton *quit = guard->addButton(T("update.restart"));
-            quit->setProperty("kind", "primary");
-            QObject::connect(quit, &QPushButton::clicked, qApp, [model] {
-                model->request("update.restart", {}, [](const QJsonValue &) { QApplication::quit(); },
-                               [](const QString &) { QApplication::quit(); });
-            });
-            close->setEnabled(true);
-            refit();
-        }, [=](const QString &why) {
-            if (!guard) return;
-            QObject::disconnect(c);
-            if (*current >= 0) steps->at(*current)->set(UpdateStep::Failed, {}, why);
-            barColour("failure");
-            now->setText(T("update.failed"));
-            wait->hide();
-            line(why, Theme::errorText);
-            more->setChecked(true);
-            close->setEnabled(true);
-            refit();
-        });
-        w->open();
     });
 }
 
