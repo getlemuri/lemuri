@@ -16,6 +16,7 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -192,6 +193,153 @@ def main():
     print("%d checks passed" % checks)
 
 
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def echo_server():
+    """A TCP server on loopback that sends back what it gets; its port."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(16)
+
+    def serve(c):
+        with c:
+            while True:
+                b = c.recv(4096)
+                if not b:
+                    return
+                c.sendall(b)
+
+    def accept():
+        while True:
+            c, _ = listener.accept()
+            threading.Thread(target=serve, args=(c,), daemon=True).start()
+    threading.Thread(target=accept, daemon=True).start()
+    return listener.getsockname()[1]
+
+
+def echoes(sock, text=b"ping through the tunnel"):
+    sock.settimeout(10)
+    sock.sendall(text)
+    got = b""
+    while len(got) < len(text):
+        b = sock.recv(4096)
+        if not b:
+            break
+        got += b
+    sock.close()
+    return got == text
+
+
+def refused(port):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=3).close()
+        return False
+    except OSError:
+        return True
+
+
+def tunnels(core, hid):
+    core.answers = {}
+    echo = echo_server()
+    local, socks, remote = free_port(), free_port(), free_port()
+    host = next(h for h in core.call("hosts")["hosts"] if h["id"] == hid)
+    host["tunnels"] = [
+        {"name": "web", "kind": "local", "port": local, "toHost": "127.0.0.1", "toPort": echo, "auto": True},
+        {"kind": "socks", "port": socks},
+        {"kind": "remote", "port": remote, "toHost": "127.0.0.1", "toPort": echo},
+        {"kind": "local", "port": 70000, "toHost": "x", "toPort": 1},
+    ]
+    core.call("host.save", host=host)
+    keys = {}
+
+    def listed(e, s):
+        return e.get("event") == "tunnels" and e.get("session") == s
+
+    s = core.call("session.open", host=hid, cols=80, rows=24)["session"]
+    core.state(s, "CONNECTED")
+    e = core.wait(lambda e: listed(e, s) and any(t["state"] == "on" for t in e["tunnels"]), "the auto tunnel started")
+    for t in e["tunnels"]:
+        keys[t["kind"] + str(t["port"])] = t["key"]
+    states = [t["state"] for t in e["tunnels"]]
+    check(states == ["on", "off", "off", "off"], "only the tunnel marked auto starts with the terminal: %s" % states)
+    check(e["tunnels"][0]["command"] == "-L %d:127.0.0.1:%d" % (local, echo), "each tunnel said as ssh would be given it")
+    check(echoes(socket.create_connection(("127.0.0.1", local))), "ssh -L: a port of this computer reaches the server's side")
+
+    core.call("tunnel.start", session=s, tunnel=keys["socks%d" % socks])
+    c = socket.create_connection(("127.0.0.1", socks), timeout=10)
+    c.sendall(b"\x05\x01\x00")
+    check(c.recv(2) == b"\x05\x00", "SOCKS5: no authentication asked")
+    c.sendall(b"\x05\x01\x00\x03" + bytes([9]) + b"localhost" + echo.to_bytes(2, "big"))
+    reply = c.recv(10)
+    check(reply[:2] == b"\x05\x00", "SOCKS5: a name resolved on the server's side, connected")
+    check(echoes(c), "ssh -D: the bytes go through")
+    c = socket.create_connection(("127.0.0.1", socks), timeout=10)
+    c.sendall(b"\x05\x01\x00")
+    c.recv(2)
+    c.sendall(b"\x05\x01\x00\x01\x7f\x00\x00\x01" + free_port().to_bytes(2, "big"))
+    check(c.recv(10)[:2] == b"\x05\x05", "SOCKS5: a closed port is said refused, not left hanging")
+    c.close()
+
+    listing = core.call("tunnel.start", session=s, tunnel=keys["remote%d" % remote])
+    check([t["state"] for t in listing][2] == "on", "ssh -R started")
+    check(echoes(socket.create_connection(("127.0.0.1", remote), timeout=10)), "ssh -R: a port of the server reaches this computer")
+
+    error = core.fails("tunnel.start", session=s, tunnel=keys["local70000"])
+    check("70000" in error, "a tunnel with an impossible port is refused: " + error)
+    taken = socket.socket()
+    taken.bind(("127.0.0.1", 0))
+    taken.listen(1)
+    host["tunnels"].append({"kind": "local", "port": taken.getsockname()[1], "toHost": "127.0.0.1", "toPort": echo})
+    core.call("host.save", host=host)
+    listing = core.call("tunnel.list", session=s)
+    error = core.fails("tunnel.start", session=s, tunnel=listing[4]["key"])
+    check("already taken" in error or "occupata" in error, "a port already taken here is said so: " + error)
+    taken.close()
+
+    # A second terminal of the host: the auto tunnel stays with the first one.
+    s2 = core.call("session.open", host=hid, cols=80, rows=24)["session"]
+    core.state(s2, "CONNECTED")
+    e = core.wait(lambda e: listed(e, s2), "the second terminal's tunnels")
+    check(e["tunnels"][0]["state"] == "off", "an auto tunnel already running in another terminal is not started twice")
+    check("another terminal" in core.fails("tunnel.start", session=s2, tunnel=keys["local%d" % local]),
+          "nor by hand")
+    core.call("session.close", session=s2)
+    core.state(s2, "CLOSED")
+
+    core.call("tunnel.stop", session=s, tunnel=keys["local%d" % local])
+    deadline = time.time() + 5
+    while not refused(local) and time.time() < deadline:
+        time.sleep(0.1)
+    check(refused(local), "a stopped tunnel no longer listens")
+    # Taken out of the host while running: stopped when the list is asked again (as the frontend does on saving).
+    before = len(core.call("tunnel.list", session=s))
+    saved = list(host["tunnels"])
+    host["tunnels"] = [t for t in host["tunnels"] if t.get("kind") != "socks"]
+    core.call("host.save", host=host)
+    after = core.call("tunnel.list", session=s)
+    check(len(after) == before - 1 and all(t["kind"] != "socks" for t in after), "a removed tunnel leaves the list")
+    deadline = time.time() + 5
+    while not refused(socks) and time.time() < deadline:
+        time.sleep(0.1)
+    check(refused(socks), "and stops listening")
+    host["tunnels"] = saved
+    core.call("host.save", host=host)
+    core.call("tunnel.start", session=s, tunnel=keys["socks%d" % socks])
+    core.call("session.close", session=s)
+    core.state(s, "CLOSED")
+    deadline = time.time() + 5
+    while not (refused(socks) and refused(remote)) and time.time() < deadline:
+        time.sleep(0.1)
+    check(refused(socks), "closing the terminal stops its tunnels here")
+    check(refused(remote), "and on the server")
+    host["tunnels"] = []
+    core.call("host.save", host=host)
+
+
 def run(core, home, port, served, work):
     if want("application"):
         print("application")
@@ -315,6 +463,10 @@ def run(core, home, port, served, work):
         core.call("session.disconnectHost", host=hid)
         core.state(s, "CLOSED")
         check(True, "disconnecting the host closes its sessions")
+
+    if want("tunnels"):
+        print("tunnels")
+        tunnels(core, hid)
 
     if want("host keys"):
         print("host keys")

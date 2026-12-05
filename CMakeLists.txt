@@ -117,6 +117,7 @@ add_library(lemuri-backend-parts OBJECT
     backend/hosts/routes/SshConfig.cpp
     backend/ssh/Sftp.cpp
     backend/ssh/Ssh.cpp
+    backend/ssh/Tunnel.cpp
     backend/sessions/terminals/LocalShell.cpp
     backend/sessions/terminals/Sessions.cpp
     backend/sessions/transfers/Transfers.cpp

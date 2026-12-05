@@ -21,6 +21,8 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCloseEvent>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QSystemTrayIcon>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -239,6 +241,20 @@ void MainWindow::trayIcon() {
 
 /** What the window follows: questions and failures of the backend, the model's changes, hosts arriving. */
 void MainWindow::follow() {
+    // A terminal out of sight rang or asked for a notification: the window flashes in the task bar, and a
+    // notification is shown by the system (the tray's, or notify-send where there is no tray).
+    connect(model, &Model::attention, this, [this](Session *s, const QString &title, const QString &message) {
+        QApplication::alert(this);
+        if (title.isEmpty() && message.isEmpty()) return;
+        const Host *h = model->host(s->hostId);
+        QString heading = title.isEmpty() ? (h ? h->name : s->title) : title + " · " + (h ? h->name : s->title);
+        if (tray && tray->isVisible() && QSystemTrayIcon::supportsMessages()) {
+            tray->showMessage(heading, message, QIcon(":/logo.png"), 8000);
+        } else if (QString send = QStandardPaths::findExecutable("notify-send"); !send.isEmpty()) {
+            // Arguments, never a shell; the text may come from any server, so no markup in it either.
+            QProcess::startDetached(send, {"--app-name=Lemuri", "--", heading.toHtmlEscaped(), message.toHtmlEscaped()});
+        }
+    });
     connect(backend, &Backend::ask, this, &MainWindow::ask);
     connect(backend, &Backend::failed, this, [this](const QString &why) {
         // Without a backend there may be no texts yet (the very first start): then in English.
@@ -289,6 +305,7 @@ void MainWindow::prefs(const QJsonObject &ui) {
     // The terminal's look chosen in the settings (empty: the theme's colours, the usual font).
     TerminalView::setLook(ui["terminalFont"].toString(), ui["terminalFontSize"].toString().toInt());
     TerminalView::setCurrentLine(ui["terminalCurrentLine"].toString("true") != "false");
+    if (int lines = ui["terminalScrollback"].toString().toInt(); lines > 0) TerminalView::setScrollback(lines);
     Theme::setTerminalColours(QColor(ui["terminalBg"].toString()), QColor(ui["terminalFg"].toString()));
     model->setRecentHosts(ui["recentHosts"].toString().split(',', Qt::SkipEmptyParts));
     QList<LaunchGroup> groups;

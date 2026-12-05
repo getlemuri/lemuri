@@ -17,6 +17,8 @@ public:
     struct Item {
         QString title, tip;
         State state = State::Connecting;
+        /** It rang the bell out of sight: an amber dot on its icon. */
+        bool attention = false;
     };
     /** All the tabs at once, with the active one; no signal. */
     void setTabs(const QList<Item> &items, int active);
@@ -53,6 +55,7 @@ private:
         QString title;
         State state = State::Connecting;
         QString tip;
+        bool attention = false;
     };
     /** Where each tab is, its close button and the "+" after them, as last laid out. */
     struct Place {

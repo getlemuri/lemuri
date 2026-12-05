@@ -8,11 +8,13 @@
 #include "hosts/routes/Jumps.h"
 #include "sessions/terminals/LocalShell.h"
 #include "ssh/Ssh.h"
+#include "ssh/Tunnel.h"
 #include "vault/Vault.h"
 #include "vault/VaultAccess.h"
 
 #include <QFileInfo>
 #include <QJsonObject>
+#include <algorithm>
 #include <mutex>
 
 namespace {
@@ -118,6 +120,22 @@ void Sessions::ops(Router &router) {
         close(Params::need(m, "session"));
         return QJsonValue();
     });
+    router.op("tunnel.list", [this](const QJsonObject &m) {
+        QString sid = Params::need(m, "session");
+        transport(sid);
+        dropRemoved(sid);
+        return QJsonValue(tunnelList(sid));
+    });
+    router.op("tunnel.start", [this](const QJsonObject &m) {
+        QString sid = Params::need(m, "session");
+        startTunnel(sid, Params::need(m, "tunnel"));
+        return QJsonValue(tunnelList(sid));
+    });
+    router.op("tunnel.stop", [this](const QJsonObject &m) {
+        QString sid = Params::need(m, "session");
+        stopTunnel(sid, Params::need(m, "tunnel"));
+        return QJsonValue(tunnelList(sid));
+    });
     router.op("session.disconnectHost", [this](const QJsonObject &m) {
         QString h = Params::need(m, "host");
         for (const QString &sid : hostOf.keys())
@@ -145,9 +163,149 @@ QString Sessions::host(const QString &sid) const {
 }
 
 void Sessions::close(const QString &sid) {
+    stopTunnels(sid);
     auto t = live.take(sid);
     hostOf.remove(sid);
     if (t) t->close();
+}
+
+// ── Tunnels ──
+
+QList<TunnelSpec> Sessions::specs(const QString &sid) const {
+    QList<TunnelSpec> out;
+    QString id = hostOf.value(sid);
+    if (id.isEmpty() || id == "local") return out;
+    for (const Host &h : hosts.all())
+        if (h.id() == id)
+            for (const QJsonValue &v : h.json["tunnels"].toArray()) out << TunnelSpec::from(v.toObject());
+    return out;
+}
+
+void Sessions::startTunnel(const QString &sid, const QString &key) {
+    if (running.value(sid).contains(key)) return;
+    const QList<TunnelSpec> all = specs(sid);
+    auto spec = std::find_if(all.begin(), all.end(), [&](const TunnelSpec &t) { return t.key() == key; });
+    if (spec == all.end()) throw Fail{I18n::t("tunnel.unknown")};
+    auto fail = [&](const QString &why) {
+        tunnelErrors[sid][key] = why;
+        tunnelsChanged(sid);
+        throw Fail{why};
+    };
+    if (QString p = spec->problem(); !p.isEmpty()) fail(p);
+    // The same forward in another terminal of the host: its port is taken there.
+    for (auto it = running.begin(); it != running.end(); ++it)
+        if (it.key() != sid && hostOf.value(it.key()) == hostOf.value(sid) && it.value().contains(key)) fail(I18n::t("tunnel.elsewhere"));
+    std::shared_ptr<SshConnection> c;
+    try {
+        c = ssh(sid);
+    } catch (const Fail &f) {
+        fail(f.why);
+    }
+    auto t = std::make_shared<Tunnel>(c, *spec, [this, sid] { loop.post([this, sid] { tunnelsChanged(sid); }); });
+    try {
+        t->start();
+    } catch (const SshError &e) {
+        fail(e.message);
+    }
+    tunnelErrors[sid].remove(key);
+    running[sid].insert(key, t);
+    tunnelsChanged(sid);
+}
+
+void Sessions::stopTunnel(const QString &sid, const QString &key) {
+    std::shared_ptr<Tunnel> t = running[sid].take(key);
+    tunnelErrors[sid].remove(key);
+    if (running[sid].isEmpty()) running.remove(sid);
+    if (t) loop.work([t] { t->stop(); });
+    tunnelsChanged(sid);
+}
+
+void Sessions::dropRemoved(const QString &sid) {
+    // Taken out of the host, or changed (another port, another destination): what runs of it stops, and an old
+    // error goes with it.
+    QStringList kept;
+    for (const TunnelSpec &t : specs(sid)) kept << t.key();
+    for (const QString &key : running.value(sid).keys())
+        if (!kept.contains(key)) {
+            std::shared_ptr<Tunnel> t = running[sid].take(key);
+            loop.work([t] { t->stop(); });
+        }
+    if (running.contains(sid) && running[sid].isEmpty()) running.remove(sid);
+    if (tunnelErrors.contains(sid))
+        for (const QString &key : tunnelErrors[sid].keys())
+            if (!kept.contains(key)) tunnelErrors[sid].remove(key);
+}
+
+void Sessions::stopTunnels(const QString &sid) {
+    for (const std::shared_ptr<Tunnel> &t : running.take(sid)) loop.work([t] { t->stop(); });
+    tunnelErrors.remove(sid);
+}
+
+void Sessions::autoTunnels(const QString &sid) {
+    if (!live.contains(sid)) return;
+    for (const TunnelSpec &t : specs(sid)) {
+        if (!t.autoStart) continue;
+        bool elsewhere = false;
+        for (auto it = running.begin(); it != running.end(); ++it)
+            if (it.key() != sid && hostOf.value(it.key()) == hostOf.value(sid) && it.value().contains(t.key())) elsewhere = true;
+        if (elsewhere) continue;
+        try {
+            startTunnel(sid, t.key());
+        } catch (const Fail &) {
+            // Kept with the forward, and said in the event: the terminal goes on.
+        }
+    }
+}
+
+QJsonArray Sessions::tunnelList(const QString &sid) {
+    QJsonArray out;
+    const QHash<QString, std::shared_ptr<Tunnel>> on = running.value(sid);
+    const QHash<QString, QString> errors = tunnelErrors.value(sid);
+    QStringList listed;
+    auto item = [&](const TunnelSpec &spec) {
+        QJsonObject o = spec.json();
+        QString key = spec.key();
+        o["key"] = key;
+        o["command"] = spec.command();
+        auto t = on.value(key);
+        if (t) {
+            o["state"] = "on";
+            o["connections"] = t->connections();
+            o["listening"] = t->port();
+        } else {
+            o["state"] = errors.contains(key) ? "error" : "off";
+            if (errors.contains(key)) o["error"] = errors.value(key);
+        }
+        out.append(o);
+        listed << key;
+    };
+    for (const TunnelSpec &spec : specs(sid)) item(spec);
+    // Still running though taken out of the host meanwhile (until the frontend asks the list again, see
+    // dropRemoved): listed, so it can be stopped.
+    for (auto it = on.begin(); it != on.end(); ++it)
+        if (!listed.contains(it.key())) item(it.value()->spec);
+    return out;
+}
+
+void Sessions::tunnelsChanged(const QString &sid) {
+    // A forward that ended by itself (the connection gone): its error kept, its threads waited for elsewhere.
+    if (running.contains(sid)) {
+        QHash<QString, std::shared_ptr<Tunnel>> &on = running[sid];
+        for (auto it = on.begin(); it != on.end();) {
+            QString why = it.value()->ended();
+            if (why.isEmpty()) {
+                ++it;
+                continue;
+            }
+            tunnelErrors[sid][it.key()] = why;
+            std::shared_ptr<Tunnel> t = it.value();
+            loop.work([t] { t->stop(); });
+            it = on.erase(it);
+        }
+        if (on.isEmpty()) running.remove(sid);
+    }
+    if (!live.contains(sid)) return;
+    events.event("tunnels", {{"session", sid}, {"tunnels", tunnelList(sid)}});
 }
 
 QJsonObject Sessions::open(const QJsonObject &m) {
@@ -180,7 +338,12 @@ QJsonObject Sessions::open(const QJsonObject &m) {
     using State = Transport::State;
     t->onState = [this, sid, hostId, log, weak](State state, const QString &message) {
         events.event("state", {{"session", sid}, {"state", Transport::name(state)}, {"message", message.isNull() ? QJsonValue() : QJsonValue(message)}});
-        if (state == State::Connected && hostId != "local") loop.post([this, hostId] { hosts.refreshStatuses({{hostId, Host::Reach::Online}}); });
+        if (state == State::Connected && hostId != "local")
+            loop.post([this, hostId, sid] {
+                hosts.refreshStatuses({{hostId, Host::Reach::Online}});
+                autoTunnels(sid);
+                tunnelsChanged(sid);
+            });
         // Only the first outcome goes in the log: connected, or why it never was.
         if (state != State::Connecting) {
             int line = log->exchange(0);
@@ -193,6 +356,7 @@ QJsonObject Sessions::open(const QJsonObject &m) {
             loop.post([this, sid, weak] {
                 // Only if it is still this one (an id is never reused, but be sure).
                 if (live.value(sid) == weak.lock()) {
+                    stopTunnels(sid);
                     live.remove(sid);
                     hostOf.remove(sid);
                 }

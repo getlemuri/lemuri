@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QFont>
 #include <QPainter>
 #include <QKeyEvent>
@@ -7,6 +8,10 @@
 #include <deque>
 #include <functional>
 #include <vector>
+
+class QLabel;
+class QLineEdit;
+class QToolButton;
 
 extern "C" {
 #include <vterm.h>
@@ -36,6 +41,9 @@ public:
      */
     static void setLook(const QString &family, int px);
     static constexpr int DEFAULT_PX = 13;
+    /** How many lines each terminal keeps above its screen (a setting): every terminal, the oldest lines over it dropped. */
+    static void setScrollback(int lines);
+    static constexpr int DEFAULT_SCROLLBACK = 10000, MIN_SCROLLBACK = 1000, MAX_SCROLLBACK = 100000;
     /** Whether the line being typed on is lit, as in a code editor (a setting, on unless turned off): every terminal. */
     static void setCurrentLine(bool on);
     /** The scroll bar starts this many pixels down: the commands over the terminal sit above it. */
@@ -61,6 +69,17 @@ public:
      * `quietly` (the session ended) it fades without a word.
      */
     void setStalled(bool on, int ms = 0, bool quietly = false);
+    /**
+     * The connection is lost (`title` not empty): a band across the foot of the terminal says so, and Enter (or a
+     * click on the band) asks to connect again with reconnectRequested(). Empty: the band goes. The text above stays.
+     */
+    void setEnded(const QString &title, const QString &note = {});
+    /**
+     * What a program that ended without a word had turned on goes: the alternate screen (left only if it is on, as
+     * leaving it moves the cursor back), the mouse reports, bracketed paste, application keys, a hidden cursor, colours.
+     */
+    void resetModes();
+    bool ended() const { return !endedTitle.isEmpty(); }
     /** A short note near the mouse, that goes by itself: why a double click did nothing. */
     void hint(const QString &text, const QPoint &global);
     /** The name under the last right click, from an ls at the current prompt, and that ls; empty if none. */
@@ -70,6 +89,14 @@ public:
     QString menuCommand() const { return menuHit.command; }
     /** The folder an ls was asked to list, if it was given exactly one; empty for the shell's own. */
     static QString lsFolder(const QString &command);
+    /**
+     * The search bar at the top of the terminal (Ctrl+Shift+F, Cmd+F on a Mac): what is typed is looked for in the
+     * scrollback and on the screen, every match lit; Enter goes to the one above, Shift+Enter to the one below, Esc
+     * closes it. A selection on one line is looked for at once.
+     */
+    void openSearch();
+    /** The lens over the terminal: the bar opens, or closes if it is open. */
+    void toggleSearch();
 
 signals:
     /** What the user types or pastes (a synced tab sends it to all its parts). */
@@ -80,6 +107,14 @@ signals:
     /** Files dragged from the computer onto the terminal. */
     void filesDropped(const QStringList &paths);
     void menuRequested(const QPoint &global);
+    /** The program rang the bell (BEL): the tab says so if it is not in sight. */
+    void bell();
+    /** It got the keyboard: whatever it rang for is seen. */
+    void focused();
+    /** A program asked for a notification (OSC 9 or OSC 777), cleaned of control characters and cut short. */
+    void notified(const QString &title, const QString &message);
+    /** Enter on a terminal whose connection was lost (see setEnded). */
+    void reconnectRequested();
     /** A double click on a name listed by ls: what to do with it is asked to the server first. */
     void nameDoubleClicked(const QString &name, const QString &command, const QPoint &global);
 
@@ -87,6 +122,12 @@ protected:
     void paintEvent(QPaintEvent *) override;
     void resizeEvent(QResizeEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
+    void keyReleaseEvent(QKeyEvent *) override;
+    void focusInEvent(QFocusEvent *e) override {
+        QWidget::focusInEvent(e);
+        emit focused();
+    }
+    void leaveEvent(QEvent *) override;
     void wheelEvent(QWheelEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
@@ -126,6 +167,19 @@ private:
     static int onPushLine(int, const VTermScreenCell *, void *);
     static int onPopLine(int, VTermScreenCell *, void *);
     static void onOutput(const char *, size_t, void *);
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 2
+    static int onOsc(int command, VTermStringFragment frag, void *self);
+#endif
+    static int onBell(void *self);
+    /** OSC 52 as libvterm 0.2 leaves it to us ("targets;base64"); 0.3 reads it itself (onSelection). */
+    void osc52(const QByteArray &body);
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
+    static int onSelection(VTermSelectionMask mask, VTermStringFragment frag, void *self);
+    char selectionBuffer[4096];
+#endif
+    QByteArray clipPiece;
+    void copyFromProgram(const QString &text, bool clipboard, bool primary);
+    void oscNotify(int command, const QByteArray &body);
 
     VTermScreenCell cellAt(int line, int col) const;
     QColor colour(VTermColor c, bool foreground) const;
@@ -140,12 +194,96 @@ private:
     /** The note of setStalled: where it goes (empty if none), and drawing it. */
     QRect stallRect() const;
     void paintStall(QPainter &p);
+    QString endedTitle, endedNote;
+    QRect endedRect() const;
+    void paintEnded(QPainter &p);
     /** When the server stopped answering (ms of the steady clock), 0 if it answers; when it came back, 0 if not. */
     qint64 stalledSince = 0, backSince = 0;
     /** The note's opacity, faded in and out, and the timer that redraws it (the dot breathes, the time counts). */
     double stallOpacity = 0;
     QTimer *stallTick = nullptr;
     void scrollTo(double y);
+    /** The oldest lines dropped past the setting's number. */
+    void trimScrollback();
+
+    /**
+     * The mouse of a program that asked for it (htop, mc, vim with mouse=a, tmux): libvterm says which reports it wants
+     * (VTERM_PROP_MOUSE), and makes them. With Shift held the mouse stays Lemuri's, to select and paste, as in every
+     * terminal; the scroll bar stays Lemuri's too.
+     */
+    int mouseMode = 0;
+    /** The buttons pressed for the program: their release goes to it even if Shift was pressed meanwhile. */
+    Qt::MouseButtons programHeld;
+    /** What is left of the wheel's turns, for touchpads that turn it a little at a time (120 is one notch). */
+    int wheelRest = 0;
+    /** While on: what libvterm writes goes to this shell only (command()), not to every part of a synced tab. */
+    bool toThisShell = false;
+    bool mouseForProgram(const QMouseEvent *e) const;
+    /** The cell of the screen (not of the scrollback) under a point of the view. */
+    VTermPos cellUnder(const QPointF &p) const;
+    /** The middle of a cell of the screen, in the view's coordinates (for the tests). */
+    QPoint pixelOf(int row, int col) const;
+    void programButton(QMouseEvent *e, bool pressed);
+    void toProgram(const std::function<void()> &make);
+
+    // ── Search (see openSearch) ──
+    /** A match: its line (scrollback first, then the screen) and its columns, `to` excluded. */
+    struct Match {
+        int line = 0, from = 0, to = 0;
+    };
+    std::vector<Match> matches;
+    int current = -1;
+    /** Lines dropped from the top of the scrollback so far: a match keeps its place while new output pushes lines out. */
+    qint64 dropped = 0;
+    QWidget *searchBox = nullptr;
+    QLineEdit *searchField = nullptr;
+    QLabel *searchCount = nullptr;
+    QToolButton *matchCase = nullptr, *useRegex = nullptr;
+    QTimer *searchAgain = nullptr;
+    bool searching() const;
+    /** Every match again; `keep` the current one where it was (new output), otherwise the one nearest the bottom of the view. */
+    void search(bool keep);
+    /** The next match up (`by` 1) or down (-1), round from the top to the bottom. */
+    void step(int by);
+    void showCurrent();
+    void closeSearch();
+    void placeSearch();
+    /** 0: no match on this cell; 1: a match; 2: the current one. */
+    int matchAt(int line, int col) const;
+    /** The text of a line as a string, and the column of each of its characters (then the line's end). */
+    QString lineColumns(int line, std::vector<int> &colOf) const;
+
+    // ── Links: Ctrl+click opens them (Cmd+click on a Mac) ──
+    /**
+     * A link a program wrote with OSC 8 (ESC ] 8 ; params ; URI ... ESC ] 8 ; ; ): its place, counted with `dropped` so it
+     * stays put while lines leave the scrollback, its address, and the text it was on, to tell when that was written over.
+     */
+    struct Link {
+        qint64 fromLine = 0, toLine = 0;
+        int fromCol = 0, toCol = 0;
+        QString url, text;
+    };
+    std::deque<Link> links;
+    /** The OSC 8 being read (it may come in pieces), and the link opened and not closed yet. */
+    QByteArray oscPiece;
+    bool linkOpen = false;
+    Link opening;
+    void osc8(const QByteArray &body);
+    /** A link under the mouse: where it is (`to` excluded) and its address; no address if none. */
+    struct LinkHit {
+        Point from, to;
+        QString url;
+    };
+    LinkHit linkAt(Point p) const;
+    /** Under the mouse: underlined, the address in a tip; with Ctrl held (linkReady) a hand too. */
+    LinkHit linkHover;
+    /** Ctrl held over linkHover: a click opens it. */
+    bool linkReady = false;
+    /** The link a plain click went down on: opened when the button comes up there, without a drag. */
+    QString pressedLink;
+    void hoverLink(const QPoint &pos, Qt::KeyboardModifiers m);
+    /** Only addresses a browser opens: never a file:// of the server, nor a command. */
+    static bool opens(const QUrl &url);
 
     VTerm *vt;
     VTermScreen *screen;
@@ -155,6 +293,11 @@ private:
     int rows = 24, cols = 80;
     VTermPos cursor{0, 0};
     bool cursorShown = true;
+    /** VTERM_PROP_CURSORSHAPE_*: a block unless the program asks for a bar or an underline. */
+    int cursorShape = VTERM_PROP_CURSORSHAPE_BLOCK;
+    /** The last double click, for a third click that takes the whole line. */
+    QElapsedTimer lastDouble;
+    int doubleLine = -1;
     std::deque<Line> scrollback;
     int scrolled = 0;  // lines scrolled back from the bottom
     bool selecting = false;

@@ -12,6 +12,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDesktopServices>
 #include <QClipboard>
 #include <QComboBox>
 #include <QFileDialog>
@@ -24,6 +25,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QTreeWidget>
 #include <QMap>
 #include <QMenu>
@@ -33,7 +35,10 @@
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWidgetAction>
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -64,13 +69,93 @@ QAction *item(QMenu *m, const QString &text, const QString &icon, std::function<
     return a;
 }
 
+/**
+ * A menu line with a number beside its name, changed by − and +: clicking the name acts with that number, and the
+ * whole menu closes. Enter on the line does the same.
+ */
+class CountRow : public QWidget {
+public:
+    CountRow(const QString &icon, const QString &text, int max, std::function<void(int)> act) : act(std::move(act)), max(max) {
+        setObjectName("countRow");
+        setAttribute(Qt::WA_StyledBackground);
+        setAttribute(Qt::WA_Hover);
+        setMouseTracking(true);
+        Theme::style(this, "QWidget#countRow { background: transparent; border-radius: 4px; margin: 0 5px; }"
+                           "QWidget#countRow:hover { background: @hoverSoft; }"
+                           "QLabel { color: @text; background: transparent; }"
+                           "QToolButton { color: @faint; background: transparent; border: 1px solid @edge; border-radius: 3px;"
+                           " min-width: 16px; max-width: 16px; min-height: 16px; max-height: 16px; padding: 0; }"
+                           "QToolButton:hover { color: @topText; background: @hover; }"
+                           "QToolButton:disabled { color: @disabled; border-color: @border; }");
+        auto *row = new QHBoxLayout(this);
+        row->setContentsMargins(15, 4, 10, 4);
+        row->setSpacing(6);
+        auto *picture = new QLabel;
+        picture->setPixmap(Icons::icon(icon, 13, Theme::text).pixmap(13, 13));
+        row->addWidget(picture);
+        row->addWidget(new QLabel(text), 1);
+        row->addSpacing(10);
+        less = new QToolButton;
+        less->setText(QString::fromUtf8("\u2212"));
+        more = new QToolButton;
+        more->setText("+");
+        number = new QLabel;
+        number->setAlignment(Qt::AlignCenter);
+        number->setMinimumWidth(14);
+        for (QToolButton *b : {less, more}) {
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setCursor(Qt::PointingHandCursor);
+        }
+        row->addWidget(less);
+        row->addWidget(number);
+        row->addWidget(more);
+        connect(less, &QToolButton::clicked, this, [this] { change(-1); });
+        connect(more, &QToolButton::clicked, this, [this] { change(+1); });
+        change(0);
+    }
+    void run() {
+        int n = count;
+        // Every open menu closes first: the new parts take the focus.
+        while (QWidget *popup = QApplication::activePopupWidget()) popup->close();
+        act(n);
+    }
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if (e->button() == Qt::LeftButton && rect().contains(e->position().toPoint())) run();
+    }
+
+private:
+    void change(int by) {
+        count = std::clamp(count + by, 1, max);
+        number->setText(QString::number(count));
+        less->setEnabled(count > 1);
+        more->setEnabled(count < max);
+    }
+    std::function<void(int)> act;
+    int max, count = 1;
+    QToolButton *less, *more;
+    QLabel *number;
+};
+
+/** A CountRow in the menu `m`. */
+QAction *countItem(QMenu *m, const QString &text, const QString &icon, int max, std::function<void(int)> act) {
+    auto *a = new QWidgetAction(m);
+    auto *row = new CountRow(icon, text, max, std::move(act));
+    a->setDefaultWidget(row);
+    QObject::connect(a, &QAction::triggered, row, [row] { row->run(); });
+    m->addAction(a);
+    return a;
+}
+
 /** The commands over a terminal: icons on its dark patch, brighter under the mouse. */
 IconButton *terminalAction(const QString &icon, const QString &tip, bool danger, std::function<void()> act) {
     auto *b = new IconButton(icon, 13, QSize(20, 18), tip);
     b->colour = danger ? Theme::danger : Theme::actionIcon;
     b->hoverColour = danger ? Theme::danger : Theme::actionHover;
     b->hoverBackground = Theme::hover;
-    QObject::connect(b, &QAbstractButton::clicked, b, [act] { act(); });
+    // Without an action (one connected by the caller): nothing of its own on a click.
+    if (act) QObject::connect(b, &QAbstractButton::clicked, b, [act] { act(); });
     return b;
 }
 /** Widest the server's name gets in the badge, in pixels. */
@@ -587,6 +672,7 @@ QMenu *Actions::hostMenu(const QString &id) {
     m->addSeparator();
     item(m, T("hosts.editMenu"), "edit", [this, id] { editHost(id); });
     item(m, T("hosts.duplicate"), "plus", [this, id] { duplicateHost(id); });
+    item(m, T("hosts.tunnels"), "network", [this, id] { tunnelsDialog(id); });
     item(m, T("common.moveTo"), "right", [this, id] { moveHost(id); });
     item(m, T("hosts.sendTeam"), "share", [this, id] { sendHost(id); });
     m->addSeparator();
@@ -762,36 +848,52 @@ QMenu *Actions::terminalMenu(Session *s) {
     TerminalView *t = s->view;
     item(m, T("terminal.copy"), "copy", [t] { t->copySelection(); })->setEnabled(t->hasSelection());
     item(m, T("terminal.paste"), "paste", [t] { t->pasteClipboard(); })->setEnabled(!QApplication::clipboard()->text().isEmpty());
-    m->addSeparator();
-    for (bool across : {true, false}) {
-        QMenu *sub = m->addMenu(Icons::icon(across ? "split-right" : "split-down", 13, Theme::text), T(across ? "terminal.splitRight" : "terminal.splitDown"));
-        // The local shell first, then the same host, then every other host by folder.
-        if (s->hostId != Host::LOCAL)
-            item(sub, T("terminal.splitLocal", model->localHost().name), "terminal", [this, s, across] { model->split(s, across, Host::LOCAL); });
+    QAction *find = item(m, T("terminal.find"), "search", [t] { t->openSearch(); });
+#ifdef Q_OS_MACOS
+    find->setShortcut(QKeySequence("Ctrl+F"));
+#else
+    find->setShortcut(QKeySequence("Ctrl+Shift+F"));
+#endif
+    find->setShortcutVisibleInContextMenu(true);
+    // Every host, as the split menus list them: the local shell, this host, then the others by folder. `add` puts
+    // one in a menu.
+    auto listHosts = [this, s](QMenu *into, const std::function<void(QMenu *, const QString &, const QString &, const QString &)> &add) {
+        if (s->hostId != Host::LOCAL) add(into, T("terminal.splitLocal", model->localHost().name), "terminal", Host::LOCAL);
         const Host *own = model->host(s->hostId);
-        item(sub, T("terminal.splitSameHost", own ? own->name : QString()), "terminal", [this, s, across] { model->split(s, across); });
-        sub->addSeparator();
+        add(into, T("terminal.splitSameHost", own ? own->name : QString()), "terminal", s->hostId);
+        into->addSeparator();
         QList<const Host *> sorted;
         for (const Host &h : model->hosts())
             if (h.id != s->hostId) sorted << &h;
         std::sort(sorted.begin(), sorted.end(), [](const Host *a, const Host *b) { return a->name.compare(b->name, Qt::CaseInsensitive) < 0; });
         QMap<QString, QMenu *> folders;
-        QList<const Host *> loose;
-        for (const Host *h : sorted) {
-            if (h->group.isEmpty()) loose << h;
-            else if (!folders.contains(h->group.toLower())) folders.insert(h->group.toLower(), nullptr);
-        }
+        for (const Host *h : sorted)
+            if (!h->group.isEmpty() && !folders.contains(h->group.toLower())) folders.insert(h->group.toLower(), nullptr);
         for (auto it = folders.begin(); it != folders.end(); ++it) {
             QString g;
             for (const Host *h : sorted)
                 if (h->group.toLower() == it.key()) g = h->group;
-            it.value() = sub->addMenu(Icons::icon("folder", 13, Theme::text), g);
+            it.value() = into->addMenu(Icons::icon("folder", 13, Theme::text), g);
         }
-        for (const Host *h : sorted) {
-            QString id = h->id;
-            QMenu *where = h->group.isEmpty() ? sub : folders.value(h->group.toLower());
-            item(where, h->name, "server", [this, s, across, id] { model->split(s, across, id); });
-        }
+        for (const Host *h : sorted) add(h->group.isEmpty() ? into : folders.value(h->group.toLower()), h->name, "server", h->id);
+    };
+    // Here: this part closed, the chosen host in its place (the same place in the split); with the counter, a grid of
+    // that many, two to a row.
+    QMenu *here = m->addMenu(Icons::icon("server", 13, Theme::text), T("terminal.openHere"));
+    listHosts(here, [this, s](QMenu *into, const QString &text, const QString &icon, const QString &id) {
+        countItem(into, text, icon, Model::MAX_SPLIT, [this, s, id](int n) {
+            Session *fresh = model->replace(s, id);
+            if (fresh && n > 1) model->splitGrid(fresh, true, id, n - 1);
+        });
+    });
+    m->addSeparator();
+    for (bool across : {true, false}) {
+        QMenu *sub = m->addMenu(Icons::icon(across ? "split-right" : "split-down", 13, Theme::text), T(across ? "terminal.splitRight" : "terminal.splitDown"));
+        listHosts(sub, [this, s, across](QMenu *into, const QString &text, const QString &icon, const QString &id) {
+            // The same host is split without naming it (its session's own settings).
+            QString to = id == s->hostId ? QString() : id;
+            item(into, text, icon, [this, s, across, to] { model->split(s, across, to); });
+        });
     }
     // Uploads go over SFTP: not in a local shell, where the files are already here.
     if (s->hostId != Host::LOCAL) {
@@ -807,6 +909,239 @@ QMenu *Actions::terminalMenu(Session *s) {
         item(m, T("terminal.closePane"), "close", [this, s] { model->closePane(s); });
     }
     return m;
+}
+
+// ── Tunnels ──
+
+namespace {
+/** "8006", "0.0.0.0:8006", "[::1]:8006", "db.lan:5432": the address (empty if none) and the port. */
+bool splitAddress(const QString &text, QString *host, int *port) {
+    QString t = text.trimmed();
+    host->clear();
+    QString number = t;
+    if (t.startsWith('[')) {
+        qsizetype close = t.indexOf("]:");
+        if (close < 0) return false;
+        *host = t.mid(1, close - 1);
+        number = t.mid(close + 2);
+    } else if (qsizetype colon = t.lastIndexOf(':'); colon >= 0) {
+        *host = t.left(colon);
+        number = t.mid(colon + 1);
+        if (host->contains(':')) return false;
+    }
+    bool ok = false;
+    *port = number.toInt(&ok);
+    return ok && *port > 0 && *port < 65536;
+}
+
+QString joinAddress(const QString &host, int port) {
+    if (host.isEmpty()) return QString::number(port);
+    return (host.contains(':') ? "[" + host + "]" : host) + ":" + QString::number(port);
+}
+
+/** Where a running local forward is opened in a browser: https for the ports that serve it (Proxmox, Cockpit...). */
+QString browserAddress(const QJsonObject &t) {
+    static const QList<int> secure{443, 8006, 8443, 9090, 10000};
+    int listening = t["listening"].toInt(t["port"].toInt());
+    QString bind = t["bind"].toString();
+    QString host = bind.isEmpty() || bind == "0.0.0.0" || bind == "::" ? "localhost" : bind;
+    return QString(secure.contains(t["toPort"].toInt()) ? "https" : "http") + "://" + joinAddress(host, listening);
+}
+}  // namespace
+
+QMenu *Actions::tunnelMenu(Session *s) {
+    auto *m = new QMenu(window);
+    QString hostId = s->hostId;
+    if (s->tunnels.isEmpty()) item(m, T("tunnel.none"), "network", [] {})->setEnabled(false);
+    QList<QJsonObject> browsable;
+    for (const QJsonValue &v : s->tunnels) {
+        QJsonObject t = v.toObject();
+        QString state = t["state"].toString(), key = t["key"].toString(), name = t["name"].toString();
+        QString text = (name.isEmpty() ? QString() : name + "   ") + t["command"].toString();
+        if (state == "on" && t["connections"].toInt() > 0) text += "   · " + T("tunnel.state.on", QString::number(t["connections"].toInt()));
+        QAction *a = m->addAction(text);
+        a->setCheckable(true);
+        a->setChecked(state == "on");
+        if (state == "error") {
+            a->setIcon(Icons::icon("warn", 13, Theme::failure));
+            a->setToolTip(t["error"].toString());
+        }
+        bool on = state != "on";
+        QPointer<QWidget> parent = window;
+        connect(a, &QAction::triggered, m, [this, s, key, on, parent] {
+            model->setTunnel(s, key, on, [parent](const QString &error) {
+                if (parent) Ui::warning(parent, T("tunnel.failed.title"), error);
+            });
+        });
+        if (state == "on" && t["kind"].toString() == "local") browsable << t;
+    }
+    m->setToolTipsVisible(true);
+    if (!browsable.isEmpty()) {
+        m->addSeparator();
+        for (const QJsonObject &t : browsable) {
+            QString url = browserAddress(t);
+            item(m, T("tunnel.open", url), "right", [url] { QDesktopServices::openUrl(QUrl(url)); });
+        }
+    }
+    m->addSeparator();
+    item(m, T("tunnel.manage"), "edit", [this, hostId] { tunnelsDialog(hostId); });
+    return m;
+}
+
+void Actions::tunnelsDialog(const QString &hostId) {
+    const Host *h = model->host(hostId);
+    if (!h) return;
+    QJsonObject host = h->json;
+    FramedDialog d(window, T("tunnel.dialog.title", h->name));
+    auto *help = new QLabel(T("tunnel.help"));
+    help->setWordWrap(true);
+    Theme::style(help, "color: @faint;");
+    d.body()->addWidget(help);
+    auto *table = new QTableWidget(0, 6);
+    table->setHorizontalHeaderLabels({T("tunnel.col.name"), T("tunnel.col.kind"), T("tunnel.col.port"), T("tunnel.col.to"), T("tunnel.col.auto"), ""});
+    table->verticalHeader()->hide();
+    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    table->setColumnWidth(0, 150);
+    table->setColumnWidth(1, 130);
+    table->setColumnWidth(2, 140);
+    table->setColumnWidth(4, 50);
+    table->setColumnWidth(5, 36);
+    table->setMinimumSize(760, 240);
+    d.body()->addWidget(table);
+    auto *problem = new QLabel;
+    Theme::style(problem, "color: @errorSoft;");
+    problem->setWordWrap(true);
+    d.body()->addWidget(problem);
+    QPushButton *add = d.addButton(T("tunnel.add"), true);
+    QPushButton *ok = d.buttons(T("common.save"));
+
+    struct Row {
+        QLineEdit *name, *port, *to;
+        QComboBox *kind;
+        QCheckBox *autoStart;
+        QWidget *cells[6];
+    };
+    auto rows = std::make_shared<QList<Row>>();
+    std::function<void()> check;
+    auto centred = [](QWidget *w) {
+        auto *cell = new QWidget;
+        auto *l = new QHBoxLayout(cell);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setAlignment(Qt::AlignCenter);
+        l->addWidget(w);
+        return cell;
+    };
+    auto addRow = [&, table, rows](const QJsonObject &t) {
+        Row r;
+        r.name = new QLineEdit(t["name"].toString());
+        r.name->setPlaceholderText(T("tunnel.col.name.hint"));
+        r.kind = new QComboBox;
+        r.kind->addItem(T("tunnel.kind.local"), "local");
+        r.kind->addItem(T("tunnel.kind.remote"), "remote");
+        r.kind->addItem(T("tunnel.kind.socks"), "socks");
+        r.kind->setCurrentIndex(std::max(0, r.kind->findData(t["kind"].toString("local"))));
+        r.port = new QLineEdit(t.contains("port") ? joinAddress(t["bind"].toString(), t["port"].toInt()) : QString());
+        r.port->setPlaceholderText("8006");
+        r.to = new QLineEdit(t.contains("toHost") ? joinAddress(t["toHost"].toString(), t["toPort"].toInt()) : QString());
+        r.to->setPlaceholderText("localhost:8006");
+        r.autoStart = new QCheckBox;
+        r.autoStart->setChecked(t["auto"].toBool());
+        r.autoStart->setToolTip(T("tunnel.col.auto.tip"));
+        IconButton *remove = Ui::action("trash", T("tunnel.remove"));
+        int at = table->rowCount();
+        table->insertRow(at);
+        r.cells[0] = r.name;
+        r.cells[1] = r.kind;
+        r.cells[2] = r.port;
+        r.cells[3] = r.to;
+        r.cells[4] = centred(r.autoStart);
+        r.cells[5] = centred(remove);
+        for (int c = 0; c < 6; c++) table->setCellWidget(at, c, r.cells[c]);
+        rows->append(r);
+        QWidget *mark = r.cells[0];
+        connect(remove, &QAbstractButton::clicked, table, [table, rows, mark, &check] {
+            for (int i = 0; i < rows->size(); i++)
+                if ((*rows)[i].cells[0] == mark) {
+                    table->removeRow(i);
+                    rows->removeAt(i);
+                    break;
+                }
+            check();
+        });
+        for (QLineEdit *f : {r.name, r.port, r.to}) connect(f, &QLineEdit::textChanged, table, [&check] { check(); });
+        QLineEdit *to = r.to;
+        // SOCKS goes wherever each connection asks: nothing to write there.
+        auto socksOrNot = [to, kind = r.kind] {
+            bool socks = kind->currentData().toString() == "socks";
+            to->setEnabled(!socks);
+            to->setPlaceholderText(socks ? QString::fromUtf8("\u2014") : "localhost:8006");
+        };
+        connect(r.kind, &QComboBox::currentIndexChanged, table, [&check, socksOrNot] {
+            socksOrNot();
+            check();
+        });
+        socksOrNot();
+    };
+    // What the rows say, as the host keeps it; the first problem in `why`.
+    auto read = [rows](QString *why) {
+        QJsonArray out;
+        QStringList seen;
+        for (int i = 0; i < rows->size(); i++) {
+            const Row &r = (*rows)[i];
+            QString kind = r.kind->currentData().toString(), bind, toHost;
+            int port = 0, toPort = 0;
+            QString line = QString::number(i + 1);
+            // A row left empty is no tunnel.
+            if (r.port->text().trimmed().isEmpty() && r.to->text().trimmed().isEmpty() && r.name->text().trimmed().isEmpty()) continue;
+            if (!splitAddress(r.port->text(), &bind, &port)) {
+                if (why->isEmpty()) *why = T("tunnel.error.port", line);
+                continue;
+            }
+            QJsonObject t{{"kind", kind}, {"port", port}, {"auto", r.autoStart->isChecked()}};
+            if (!r.name->text().trimmed().isEmpty()) t["name"] = r.name->text().trimmed();
+            if (!bind.isEmpty()) t["bind"] = bind;
+            if (kind != "socks") {
+                if (!splitAddress(r.to->text(), &toHost, &toPort) || toHost.isEmpty()) {
+                    if (why->isEmpty()) *why = T("tunnel.error.to", line);
+                    continue;
+                }
+                t["toHost"] = toHost;
+                t["toPort"] = toPort;
+            }
+            // Two forwards on the same port here (or on the server) cannot both run.
+            QString place = (kind == "remote" ? "r:" : "l:") + bind + ":" + QString::number(port);
+            if (int before = int(seen.indexOf(place)); before >= 0 && why->isEmpty()) *why = T("tunnel.error.same", line, QString::number(before + 1));
+            seen << place;
+            out.append(t);
+        }
+        return out;
+    };
+    check = [&] {
+        QString why;
+        read(&why);
+        problem->setText(why);
+        problem->setVisible(!why.isEmpty());
+        ok->setEnabled(why.isEmpty());
+    };
+    for (const QJsonValue &v : host["tunnels"].toArray()) addRow(v.toObject());
+    connect(add, &QPushButton::clicked, &d, [&] {
+        addRow({{"kind", "local"}});
+        (*rows).last().port->setFocus();
+        check();
+    });
+    if (rows->isEmpty()) addRow({{"kind", "local"}});
+    check();
+    if (d.exec() != QDialog::Accepted) return;
+    QString why;
+    QJsonArray tunnels = read(&why);
+    if (!why.isEmpty()) return;
+    // The host as it is now (it may have changed while the window was open), with its new tunnels.
+    if (const Host *now = model->host(hostId)) host = now->json;
+    host["tunnels"] = tunnels;
+    model->request("host.save", {{"host", host}}, [this, hostId](const QJsonValue &) { model->refreshTunnels(hostId); });
 }
 
 QList<QWidget *> Actions::hostButtons(const QString &id) {
@@ -831,6 +1166,15 @@ QList<QWidget *> Actions::terminalButtons(Session *s) {
     // The host's name first; not on a shell of this computer, where the title in the middle says enough.
     if (!local) out << hostBadge(h ? h->name : s->title);
     if (!local && h) out << terminalAction("summary", T("console.summaryOf", h->name), false, [this, id] { model->select(Position::HostItem, id); });
+    // Search in what the terminal shows and keeps, as Ctrl+Shift+F.
+#ifdef Q_OS_MACOS
+    QString findKeys = "Cmd+F";
+#else
+    QString findKeys = "Ctrl+Shift+F";
+#endif
+    out << terminalAction("search", T("terminal.search.button", findKeys), false, [s] {
+        if (s->view) s->view->toggleSearch();
+    });
     // The files of this computer and of the server, lowered over the top of the terminal; the same button raises them.
     if (!local && h)
         out << terminalAction("folder", T(s->showFiles ? "files.back" : "files.show"), false, [this, s] {
@@ -852,6 +1196,42 @@ QList<QWidget *> Actions::terminalButtons(Session *s) {
         out << sync;
     }
     if (!local && h) {
+        // The host's tunnels: green while one runs (how many on the badge), red if one failed.
+        IconButton *tunnels = terminalAction("network", T("tunnel.button"), false, {});
+        connect(tunnels, &QAbstractButton::clicked, tunnels, [this, s, tunnels] {
+            QMenu *m = tunnelMenu(s);
+            m->setAttribute(Qt::WA_DeleteOnClose);
+            m->popup(tunnels->mapToGlobal(QPoint(0, tunnels->height())));
+        });
+        auto show = [tunnels, s] {
+            int on = 0, connections = 0;
+            bool failed = false;
+            QStringList lines{T("tunnel.button")};
+            for (const QJsonValue &v : s->tunnels) {
+                QJsonObject t = v.toObject();
+                QString state = t["state"].toString();
+                if (state == "on") {
+                    on++;
+                    connections += t["connections"].toInt();
+                }
+                if (state == "error") failed = true;
+                QString name = t["name"].toString();
+                lines << (name.isEmpty() ? QString() : name + "  ") + t["command"].toString() + " · "
+                             + (state == "on" ? T("tunnel.state.on", QString::number(t["connections"].toInt()))
+                                : state == "error" ? T("tunnel.state.error", t["error"].toString()) : T("tunnel.state.off"));
+            }
+            tunnels->badge = on;
+            tunnels->colour = failed ? Theme::failure : on ? Theme::ok : Theme::actionIcon;
+            tunnels->hoverColour = failed ? Theme::failure : on ? Theme::ok : Theme::actionHover;
+            tunnels->setToolTip(lines.join('\n'));
+            tunnels->update();
+            Q_UNUSED(connections);
+        };
+        show();
+        connect(model, &Model::tunnelsChanged, tunnels, [s, show](Session *x) {
+            if (x == s) show();
+        });
+        out << tunnels;
         out << terminalAction("share", T("hosts.send") + " " + h->name, false, [this, id] { sendHost(id); });
         IconButton *power = terminalAction("power", T("hosts.disconnect") + " " + h->name, false, [this, id] { model->disconnectHost(id); });
         power->setEnabled(model->connected(id) > 0);

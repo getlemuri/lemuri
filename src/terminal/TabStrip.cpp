@@ -27,7 +27,7 @@ TabStrip::TabStrip(QWidget *parent) : QWidget(parent) {
 
 void TabStrip::setTabs(const QList<Item> &items, int current) {
     tabs.clear();
-    for (const Item &i : items) tabs.append({i.title, i.state, i.tip});
+    for (const Item &i : items) tabs.append({i.title, i.state, i.tip, i.attention});
     active = current;
     update();
 }
@@ -126,6 +126,13 @@ void TabStrip::paintEvent(QPaintEvent *) {
         QColor iconColour = tabs[i].state == State::Connected ? Theme::ok
                             : tabs[i].state == State::Error ? Theme::critical : Theme::idle;
         Icons::paint(p, "terminal", QRectF(pl.tab.left() + 8, (height() - 13) / 2.0, 13, 13), iconColour);
+        if (tabs[i].attention) {
+            // The bell rang in it: a dot at the icon's top right, ringed in the strip's colour to stand out.
+            QPointF c(pl.tab.left() + 8 + 13, (height() - 13) / 2.0 + 1);
+            p.setPen(QPen(ghost ? QColor(0, 0, 0, 160) : (on ? Theme::surface : Theme::side), 1.5));
+            p.setBrush(Theme::amber);
+            p.drawEllipse(c, 3.5, 3.5);
+        }
         QFont f = tabFont(font(), on);
         p.setFont(f);
         p.setPen(on ? Theme::text : Theme::faint);

@@ -97,6 +97,7 @@ void Shots::act(MainWindow *window, Model *model, Backend *backend, const QStrin
     Actions *actions = window->commands();
     if (a == "edit") actions->editHost(arg);
     else if (a == "new") actions->newHost(arg);
+    else if (a == "tunnels") actions->tunnelsDialog(arg);
     else if (a == "folder") actions->newFolder(arg);
     else if (a == "delete") actions->deleteFolder(arg);
     else if (a == "unlock") actions->unlockVault();

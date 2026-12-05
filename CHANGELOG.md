@@ -4,6 +4,56 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+- The mouse reaches the programs that ask for it: clicks, drags and the wheel in htop, mc, ranger, vim with
+  `mouse=a`, neovim, tmux and byobu with `mouse on`. Shift keeps the mouse for Lemuri, to select and paste, and
+  Shift+right click opens the terminal's menu.
+- The wheel moves through less, man, journalctl and vim (the alternate screen) instead of doing nothing.
+- Search in a terminal: the lens over it, Ctrl+Shift+F (Cmd+F on a Mac) or Find… in the right click menu opens a bar at its top that
+  finds in the whole scrollback, with every match lit and how many there are; Enter goes to the one above,
+  Shift+Enter to the one below, Esc closes it. Match case and regular expressions on request; a selection on one line
+  is looked for at once.
+- A third click selects the whole line.
+- Links open with a click, as in a browser: web addresses written in the text, and the links programs mark with
+  OSC 8 (systemd, gcc, `ls --hyperlink`, delta...). Under the mouse a link is underlined, with a hand and its address
+  in a tip, since a marked link may say something else than where it goes. A drag from a link still selects; over a
+  program that takes the mouse (htop, tmux) the click is the program's and Ctrl+click (Cmd+click on a Mac) opens.
+  Only web addresses open (http, https, ftp): never a file of the server.
+- The cursor takes the shape a program asks for: a bar in vim's insert mode, an underline, a block again.
+
+- Tunnels for each host: local (ssh -L, a port of this computer to an address the server reaches, such as its web
+  page), remote (ssh -R) and SOCKS (ssh -D), made in the host's menu › Tunnels… and saved with it. Those marked Auto
+  start when a terminal of the host connects; the others from the tunnel button over the terminal, which turns green
+  with how many run (red if one failed) and opens a running local one in the browser. They stop with their terminal,
+  and a second terminal of the same host does not start them twice.
+- A server connection lost after it worked (the network, a VPN, the server restarted) no longer covers the terminal:
+  what it showed stays, a band at its foot says the connection is lost, and Enter (or a click on the band) connects
+  again in the same terminal and in the same place of the split. What the program that was running had left on (the
+  alternate screen, the mouse) is turned off first.
+
+- What a program on the server copies reaches this computer's clipboard (OSC 52: tmux with `set-clipboard on`, vim
+  and neovim with an OSC 52 clipboard), with a short "Copied" by the cursor. A program can write the clipboard,
+  never read it.
+- The bell of a terminal out of sight (another tab, the window behind others) puts an amber dot on its tab until it
+  is looked at, and the window asks for attention in the task bar. A bell in the terminal being used does nothing.
+- Notifications that programs ask for (OSC 9, OSC 777, as in `printf '\e]9;Backup done\a'`) are shown by the system
+  when their terminal is out of sight.
+- Terminal menu › Open here: the local shell, this host or any other in place of the terminal clicked, in the same
+  place of the split (that terminal is closed). A number beside each, changed with − and +, opens up to four of it
+  at once, as a grid two to a row from left to right.
+- Settings › Appearance: how many lines each terminal keeps above its screen, from 1,000 to 100,000 (10,000 unless
+  changed), applied at once to the open terminals.
+
+### Changed
+- Servers opened together (a launch group, a folder's "Open all, split") fill each tab of four from left to right,
+  two to a row: with three, the third goes across the bottom instead of under the second on the right.
+- Terminals have slightly rounded corners.
+- A terminal keeps 10,000 lines instead of 5,000, each without the blank cells at its end: a long scrollback takes a
+  fraction of the memory it took.
+
+### Fixed
+- Struck-out text (git, neovim, Markdown) is drawn struck out instead of plain.
+
 ## [0.2.1] - 2026-12-02
 
 ### Added

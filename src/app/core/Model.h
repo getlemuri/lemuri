@@ -53,11 +53,18 @@ public:
 
     QList<Session *> sessions() const;
     bool split(Session *target, Session *added, bool sideBySide);
+    /**
+     * The part made of `cells` but the last (only its first, at the start) laid out again as a grid of all of them,
+     * two to a line: lines one under the other when `rows`, otherwise columns side by side.
+     */
+    bool arrange(const QList<Session *> &cells, bool rows);
     bool replace(Session *old, Session *fresh);
     bool remove(Session *s);
 
 private:
     void collect(QList<Session *> &all) const;
+    Pane *holding(const QList<Session *> &cells);
+    void fill(const QList<Session *> &cells, bool rows);
     Session *leaf;
     bool across = false;
     std::unique_ptr<Pane> a, b;
@@ -78,6 +85,12 @@ public:
     QString error;
     bool synced = false;
     qint64 started = 0;
+    /** It was connected once: a later error is a lost connection, shown in the terminal, not over it. */
+    bool everConnected = false;
+    /** It rang the bell (or asked for a notification) out of sight: its tab is marked until it is looked at. */
+    bool attention = false;
+    /** The forwards of its host and how each one is doing on this session (see backend/PROTOCOL.md, Tunnels). */
+    QJsonArray tunnels;
     /** Null once gone: a view may delete it with the container it had put it in. */
     QPointer<TerminalView> view;
     /** Closed by the app (tab closed, disconnect): its end is not an "exit" typed in the shell. */
@@ -204,16 +217,38 @@ public:
     Session *openSession(const QString &hostId);
     Session *showOrOpen(const QString &hostId);
     /**
-     * These servers in new tabs, PER_TAB to a tab, split as a grid: two side by side; three with the first on the
-     * left and the other two one above the other on the right; four two by two. The first tab comes into view.
+     * These servers in new tabs, PER_TAB to a tab, split as a grid from left to right, two to a row: three with two
+     * above and the third across the bottom; four two by two. The first tab comes into view.
      */
     void openSplit(const QStringList &hostIds);
     static constexpr int PER_TAB = 4;
     void showSession(Session *part);
+    /** The mark of the bell off the parts of a tab: it is in sight. */
+    void seen(Session *tab);
     Session *split(Session *target, bool sideBySide, const QString &hostId = {});
+    /**
+     * `count` new parts of this host where `target` is, all of them as a grid two to a line: rows from left to right
+     * when `sideBySide`, otherwise columns from top to bottom. One is a plain split.
+     */
+    void splitGrid(Session *target, bool sideBySide, const QString &hostId, int count);
+    static constexpr int MAX_SPLIT = 4;
     void closePane(Session *s);
     void closeSession(Session *part);
     Session *retry(Session *failed);
+    /**
+     * A new session to `hostId` (Host::LOCAL: the local shell) where `part` is: the same place in the split, or the
+     * same tab; `part` is closed. Its view comes to the front if `part` was.
+     */
+    Session *replace(Session *part, const QString &hostId);
+    /**
+     * A server session whose connection was lost: connected again in the same terminal, which keeps what it showed,
+     * and in the same place of its tab.
+     */
+    void reconnect(Session *s);
+    /** Starts (`on`) or stops a forward of the session's host by its key; `failed` gets why it could not. */
+    void setTunnel(Session *s, const QString &key, bool on, std::function<void(const QString &)> failed = nullptr);
+    /** The forwards of the open sessions of a host asked again: after they were edited. */
+    void refreshTunnels(const QString &hostId);
     void disconnectHost(const QString &hostId);
     void setSynced(Session *tab, bool on);
     /** The file view in place of the terminal of `s`, or the terminal again. */
@@ -256,6 +291,13 @@ signals:
     void positionChanged();
     void sessionsChanged();
     void sessionChanged(Session *s);
+    /** A session's forwards changed: started, stopped, a connection through them opened or closed. */
+    void tunnelsChanged(Session *s);
+    /**
+     * A terminal out of sight wants to be looked at: the bell (`title` and `message` empty), or a notification a
+     * program asked for. The window flashes in the task bar; a notification is shown by the system.
+     */
+    void attention(Session *s, const QString &title, const QString &message);
     void typesCommandsChanged(bool on);
     void menuBarChanged(bool on);
     /** An error the user should see, from a request nobody else answers. */
@@ -266,6 +308,8 @@ private:
     void showHosts(const QJsonObject &m);
     Session *create(const QString &hostId, Session *owner, std::function<void(Session *)> place, int at);
     void start(Session *s);
+    /** New parts of these hosts after `target`, all of them as a grid (see Pane::arrange). */
+    void grid(Session *target, const QStringList &hostIds, bool rows);
     void onState(Session *s, Session::State state, const QString &message);
     void replaceWithLocal(Session *ended);
     void stop(Session *s);

@@ -11,6 +11,8 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <algorithm>
+
 // ── Host ──
 
 Host Host::from(const QJsonObject &o) {
@@ -95,6 +97,44 @@ bool Pane::split(Session *target, Session *added, bool sideBySide) {
     return a->split(target, added, sideBySide) || b->split(target, added, sideBySide);
 }
 
+Pane *Pane::holding(const QList<Session *> &cells) {
+    QList<Session *> mine = sessions();
+    if (mine == cells) return this;
+    if (divided())
+        for (Pane *p : {a.get(), b.get()})
+            if (Pane *found = p->holding(cells)) return found;
+    return nullptr;
+}
+
+void Pane::fill(const QList<Session *> &cells, bool rows) {
+    a.reset();
+    b.reset();
+    leaf = nullptr;
+    divider = 0.5;
+    if (cells.size() == 1) {
+        leaf = cells[0];
+        return;
+    }
+    // One line: its two cells. More: the first line, then the others in the rest, each line as tall as the others.
+    qsizetype lines = (cells.size() + 1) / 2;
+    QList<Session *> head = lines == 1 ? cells.mid(0, 1) : cells.mid(0, 2);
+    QList<Session *> rest = lines == 1 ? cells.mid(1) : cells.mid(2);
+    across = lines == 1 ? rows : !rows;
+    divider = lines == 1 ? 0.5 : 1.0 / double(lines);
+    a = std::make_unique<Pane>(nullptr);
+    b = std::make_unique<Pane>(nullptr);
+    a->fill(head, rows);
+    b->fill(rest, rows);
+}
+
+bool Pane::arrange(const QList<Session *> &cells, bool rows) {
+    if (cells.isEmpty()) return false;
+    Pane *p = holding(cells.mid(0, cells.size() - 1));
+    if (!p) return false;
+    p->fill(cells, rows);
+    return true;
+}
+
 bool Pane::replace(Session *old, Session *fresh) {
     if (!divided()) {
         if (leaf != old) return false;
@@ -163,7 +203,12 @@ void Model::request(const QObject *owner, const QString &op, const QJsonObject &
 }
 
 void Model::onEvent(const QString &name, const QJsonObject &m) {
-    if (name == "stall") {
+    if (name == "tunnels") {
+        if (Session *s = byBackend(m["session"].toString())) {
+            s->tunnels = m["tunnels"].toArray();
+            emit tunnelsChanged(s);
+        }
+    } else if (name == "stall") {
         Session *s = byBackend(m["session"].toString());
         if (s && s->view) s->view->setStalled(m["stalled"].toBool(), m["ms"].toInt());
     } else if (name == "hosts") {
@@ -332,6 +377,31 @@ Session *Model::create(const QString &hostId, Session *owner, std::function<void
     connect(s->view, &TerminalView::command, this, [this, s](const QByteArray &bytes) {
         if (!s->backend.isEmpty()) d.backend->request("session.input", {{"session", s->backend}, {"data", QString::fromUtf8(bytes)}});
     });
+    connect(s->view, &TerminalView::reconnectRequested, this, [this, s] { reconnect(s); });
+    // The bell and the notifications of a terminal out of sight (another tab, another window in front): its tab is
+    // marked, and the window and the system say so. One in sight rings for nothing (bash at every failed Tab).
+    auto inSight = [s] {
+        QWidget *w = s->view ? s->view->window() : nullptr;
+        return s->view && s->view->isVisible() && w && w->isActiveWindow();
+    };
+    connect(s->view, &TerminalView::bell, this, [this, s, inSight] {
+        if (inSight()) return;
+        bool was = s->attention;
+        s->attention = true;
+        if (!was) {
+            emit sessionChanged(s);
+            emit attention(s, {}, {});
+        }
+    });
+    connect(s->view, &TerminalView::notified, this, [this, s, inSight](const QString &title, const QString &message) {
+        if (inSight()) return;
+        s->attention = true;
+        emit sessionChanged(s);
+        emit attention(s, title, message);
+    });
+    connect(s->view, &TerminalView::focused, this, [this, s] {
+        if (s->tab()) seen(s->tab());
+    });
     connect(s->view, &TerminalView::resized, this, [this, s](int cols, int rows) {
         if (!s->backend.isEmpty()) d.backend->request("session.resize", {{"session", s->backend}, {"cols", cols}, {"rows", rows}});
     });
@@ -387,8 +457,17 @@ void Model::onState(Session *s, Session::State state, const QString &message) {
     State before = s->state;
     if (state == State::Error) s->error = message;
     s->state = state;
+    if (state == State::Connected) s->everConnected = true;
     // Ended: the note about a server not answering goes with it, without a "connected again".
     if ((state == State::Closed || state == State::Error) && s->view) s->view->setStalled(false, 0, true);
+    // A connection lost after it worked (the network, a VPN, the server restarted): the terminal keeps what it showed
+    // and says so at its foot; Enter connects again in the same place.
+    if (s->view) {
+        bool lost = state == State::Error && s->everConnected && s->hostId != Host::LOCAL && !s->stopped;
+        const Host *h = host(s->hostId);
+        if (lost) s->view->setEnded(T("terminal.lost.title", h ? h->name : s->title), T("terminal.lost.note"));
+        else if (state == State::Connecting || state == State::Connected) s->view->setEnded({});
+    }
     emit sessionChanged(s);
     // Only the first report of the end.
     if (state != State::Closed || before == State::Closed) return;
@@ -440,17 +519,46 @@ void Model::openSplit(const QStringList &hostIds) {
         Session *a = openSession(part[0]);
         if (!a) continue;
         if (!first) first = a;
-        if (part.size() < 2) continue;
-        Session *b = split(a, true, part[1]);
-        // Three: the right half divided; four: both halves.
-        if (part.size() == 4) split(a, false, part[2]);
-        if (part.size() >= 3) split(b, false, part.last());
+        grid(a, part.mid(1), true);
     }
     if (first) showSession(first);
 }
 
+void Model::grid(Session *target, const QStringList &hostIds, bool rows) {
+    if (hostIds.isEmpty()) return;
+    Session *tab = target->tab();
+    if (!tab->pane) tab->pane = std::make_unique<Pane>(tab);
+    // Made one after the other, so their numbers follow the order of the grid; each one lays the grid out again.
+    auto cells = std::make_shared<QList<Session *>>(QList<Session *>{target});
+    for (const QString &id : hostIds)
+        create(id, tab, [tab, cells, rows](Session *x) {
+            *cells << x;
+            tab->pane->arrange(*cells, rows);
+        }, -1);
+    emit sessionsChanged();
+}
+
+void Model::splitGrid(Session *target, bool sideBySide, const QString &hostId, int count) {
+    count = std::clamp(count, 1, MAX_SPLIT);
+    if (count == 1) {
+        split(target, sideBySide, hostId);
+        return;
+    }
+    grid(target, QStringList(count, hostId.isEmpty() ? target->hostId : hostId), sideBySide);
+}
+
+void Model::seen(Session *tab) {
+    bool any = false;
+    for (Session *p : tab->panes()) {
+        any = any || p->attention;
+        p->attention = false;
+    }
+    if (any) emit sessionChanged(tab);
+}
+
 void Model::showSession(Session *part) {
     Session *s = part->tab();
+    seen(s);
     d.active.insert(s->hostId, s);
     // The same position again still has to redraw: the tab in view changed.
     Position p{Position::HostItem, s->hostId, "console"};
@@ -483,17 +591,68 @@ void Model::replaceWithLocal(Session *ended) {
     emit sessionsChanged();
 }
 
+void Model::setTunnel(Session *s, const QString &key, bool on, std::function<void(const QString &)> failed) {
+    if (!d.sessions.contains(s) || s->backend.isEmpty()) return;
+    QPointer<Model> self(this);
+    d.backend->request(on ? "tunnel.start" : "tunnel.stop", {{"session", s->backend}, {"tunnel", key}},
+                       [self, s, failed](const QJsonValue &v, const QString &error) {
+                           if (!self || !self->d.sessions.contains(s)) return;
+                           // On an error the list comes as an event: here only the words, for whoever asked.
+                           if (!error.isEmpty()) {
+                               if (failed) failed(error);
+                               return;
+                           }
+                           s->tunnels = v.toArray();
+                           emit self->tunnelsChanged(s);
+                       });
+}
+
+void Model::refreshTunnels(const QString &hostId) {
+    QPointer<Model> self(this);
+    for (Session *s : d.sessions) {
+        if (s->hostId != hostId || s->backend.isEmpty() || !s->alive()) continue;
+        d.backend->request("tunnel.list", {{"session", s->backend}}, [self, s](const QJsonValue &v, const QString &error) {
+            if (!self || !self->d.sessions.contains(s) || !error.isEmpty()) return;
+            s->tunnels = v.toArray();
+            emit self->tunnelsChanged(s);
+        });
+    }
+}
+
+void Model::reconnect(Session *s) {
+    if (!d.sessions.contains(s) || s->alive() || s->hostId == Host::LOCAL || !s->view) return;
+    const Host *h = host(s->hostId);
+    if (!h) return;
+    // What the program that was running had turned on (the alternate screen, the mouse, hidden cursor) goes with it.
+    s->view->resetModes();
+    s->view->write("\r\n\x1b[90m" + T("terminal.reconnecting", h->name) + "\x1b[0m\r\n");
+    s->view->setEnded({});
+    s->backend.clear();
+    s->tunnels = {};
+    emit tunnelsChanged(s);
+    s->error.clear();
+    s->stopped = false;
+    s->state = Session::State::Connecting;
+    s->started = QDateTime::currentMSecsSinceEpoch();
+    emit sessionChanged(s);
+    start(s);
+}
+
 Session *Model::retry(Session *failed) {
-    Session *tab = failed->tab();
-    if (!d.sessions.contains(failed)) return nullptr;
+    return d.sessions.contains(failed) ? replace(failed, failed->hostId) : nullptr;
+}
+
+Session *Model::replace(Session *part, const QString &hostId) {
+    if (!part || !d.sessions.contains(part)) return nullptr;
+    Session *tab = part->tab();
     bool inView = consoleShows(tab);
     Session *fresh;
     if (tab->panes().size() > 1) {
-        fresh = create(failed->hostId, tab, [tab, failed](Session *x) { tab->pane->replace(failed, x); }, -1);
-        closePane(failed);
+        fresh = create(hostId, tab, [tab, part](Session *x) { tab->pane->replace(part, x); }, -1);
+        closePane(part);
     } else {
-        fresh = create(failed->hostId, nullptr, nullptr, int(d.sessions.indexOf(failed)) + 1);
-        closeSession(failed);
+        fresh = create(hostId, nullptr, nullptr, int(d.sessions.indexOf(part)) + 1);
+        closeSession(part);
     }
     if (inView && fresh) showSession(fresh);
     emit sessionsChanged();

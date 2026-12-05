@@ -633,7 +633,7 @@ struct Choices {
     QCheckBox *dock = nullptr;
     /** The terminal's look: its font and size, its background and text (invalid: the theme's). */
     QFontComboBox *font = nullptr;
-    QSpinBox *size = nullptr;
+    QSpinBox *size = nullptr, *scrollback = nullptr;
     QPushButton *bg = nullptr, *fg = nullptr;
     QCheckBox *currentLine = nullptr;
     std::shared_ptr<QColor> bgColour = std::make_shared<QColor>(), fgColour = std::make_shared<QColor>();
@@ -644,7 +644,7 @@ struct Choices {
     QString state() const {
         return QString("%1|%2|%3|%4|%5|%6|%7|%8").arg(theme->currentIndex()).arg(language->currentIndex()).arg(probe->currentIndex()).arg(types->isChecked())
                 .arg(lan->isChecked()).arg(automatic->isChecked()).arg(splash->isChecked()).arg(carrierGrade->isChecked()) + (dock && dock->isChecked() ? "|dock" : "")
-                + QString("|%1|%2|%3|%4").arg(font->currentFont().family()).arg(size->value()).arg(colourName(*bgColour), colourName(*fgColour))
+                + QString("|%1|%2|%3|%4|%5").arg(font->currentFont().family()).arg(size->value()).arg(scrollback->value()).arg(colourName(*bgColour)).arg(colourName(*fgColour))
                 + (currentLine->isChecked() ? "|line" : "") + QString("|commands%1").arg(commands->currentIndex());
     }
     /** A colour as saved: #rrggbb, or empty for the theme's. */
@@ -717,6 +717,13 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
         if (!c.bgColour->isValid()) Choices::showColour(c.bg, QColor(), Theme::themeTerminalBg());
         if (!c.fgColour->isValid()) Choices::showColour(c.fg, QColor(), Theme::themeTerminalFg());
     });
+    // The lines kept above the screen, per terminal: lines without their blank end, so 100 000 stay reasonable.
+    c.scrollback = new QSpinBox;
+    c.scrollback->setRange(TerminalView::MIN_SCROLLBACK, TerminalView::MAX_SCROLLBACK);
+    c.scrollback->setSingleStep(1000);
+    c.scrollback->setGroupSeparatorShown(true);
+    c.scrollback->setSuffix(" " + T("settings.terminalScrollback.lines"));
+    c.scrollback->setValue(ui["terminalScrollback"].toString().toInt() > 0 ? ui["terminalScrollback"].toString().toInt() : TerminalView::DEFAULT_SCROLLBACK);
     c.currentLine = new QCheckBox(T("settings.terminalCurrentLine"));
     c.currentLine->setChecked(ui["terminalCurrentLine"].toString("true") != "false");
     // The picker starts from the colour in use: the chosen one, or the theme's.
@@ -742,6 +749,7 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
                               {T("settings.terminalSize"), c.size},
                               {T("settings.terminalBg"), c.bg},
                               {T("settings.terminalFg"), line({c.fg, themeColours})},
+                              {T("settings.terminalScrollback"), c.scrollback},
                               {QString(), c.currentLine}});
     // The theme changes at once, the language at the next start: said beside it.
     // The commands: the column of icons on the left, or a menu bar at the top as most programs have.
@@ -945,6 +953,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
         if (box) QObject::connect(box, &QCheckBox::toggled, &d, compare);
     QObject::connect(c.font, &QFontComboBox::currentFontChanged, &d, compare);
     QObject::connect(c.size, &QSpinBox::valueChanged, &d, compare);
+    QObject::connect(c.scrollback, &QSpinBox::valueChanged, &d, compare);
     for (QPushButton *b : {c.bg, c.fg}) QObject::connect(b, &QPushButton::toggled, &d, compare);
     compare();
     auto save = [=] {
@@ -957,6 +966,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
                                                                             {"terminalBg", Choices::colourName(*c.bgColour)},
                                                                             {"terminalFg", Choices::colourName(*c.fgColour)},
                                                                             {"terminalCurrentLine", c.currentLine->isChecked() ? "true" : "false"},
+                                                                            {"terminalScrollback", QString::number(c.scrollback->value())},
                                                                             {"menuBar", c.commands->currentIndex() == 1 ? "true" : "false"}}}});
         model->setMenuBar(c.commands->currentIndex() == 1);
         Splash::remember(c.splash->isChecked());
@@ -965,6 +975,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
         Theme::setTerminalColours(*c.bgColour, *c.fgColour);
         TerminalView::setLook(c.font->currentFont().family(), c.size->value());
         TerminalView::setCurrentLine(c.currentLine->isChecked());
+        TerminalView::setScrollback(c.scrollback->value());
         model->setTypesCommands(c.types->isChecked());
         model->request("monitor.probeMinutes", {{"minutes", Choices::PROBE_MINUTES[c.probe->currentIndex()]}});
         if (c.lan->isChecked() != model->lanOn()) model->request("lan.on", {{"on", c.lan->isChecked()}});

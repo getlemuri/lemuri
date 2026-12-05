@@ -1,8 +1,24 @@
 // The terminal's reading of the shell (prompt, ls output, names under the mouse) and its hidden command.
 #include "terminal/TerminalView.h"
+#include "app/tools/Texts.h"
+
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QLabel>
+#include <QLineEdit>
+#include <QToolButton>
 
 #include <QSignalSpy>
 #include <QtTest>
+
+/** Takes the addresses the app asks the desktop to open, instead of a browser. */
+class Opened : public QObject {
+    Q_OBJECT
+public:
+    QList<QUrl> urls;
+public slots:
+    void open(const QUrl &u) { urls << u; }
+};
 
 class TerminalViewTest : public QObject {
     Q_OBJECT
@@ -174,6 +190,389 @@ private slots:
         QByteArray all;
         for (const auto &s : sent) all += s[0].toByteArray();
         QCOMPARE(all, QByteArray("\x03\x1b[Aa\r"));
+    }
+
+    /** What the terminal sent to its own shell only (command()) while `act` ran, and whether anything went to input(). */
+    static QByteArray toShell(TerminalView *t, const std::function<void()> &act, bool *toAll = nullptr) {
+        QSignalSpy own(t, &TerminalView::command), all(t, &TerminalView::input);
+        act();
+        QByteArray out;
+        for (const auto &s : own) out += s[0].toByteArray();
+        if (toAll) *toAll = !all.isEmpty();
+        return out;
+    }
+
+    static void wheel(TerminalView *t, QPoint at, int delta, Qt::KeyboardModifiers m = Qt::NoModifier) {
+        QWheelEvent e(at, t->mapToGlobal(at), QPoint(), QPoint(0, delta), Qt::NoButton, m, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(t, &e);
+    }
+
+    void clicksGoToAProgramThatAskedForTheMouse() {
+        std::unique_ptr<TerminalView> t(with({"htop"}));
+        // Clicks only (1000), reported as SGR (1006): button;column;row, M pressed, m released, counted from 1.
+        t->write("\x1b[?1000h\x1b[?1006h");
+        QPoint cell = t->pixelOf(1, 2);
+        bool toAll = false;
+        QCOMPARE(toShell(t.get(), [&] { QTest::mouseClick(t.get(), Qt::LeftButton, Qt::NoModifier, cell); }, &toAll),
+                 QByteArray("\x1b[<0;3;2M\x1b[<0;3;2m"));
+        QVERIFY(!toAll);  // a synced tab does not send it to its other parts
+        QVERIFY(!t->hasSelection());
+        // The right button too, and no menu.
+        QSignalSpy menu(t.get(), &TerminalView::menuRequested);
+        QCOMPARE(toShell(t.get(), [&] {
+                     QTest::mousePress(t.get(), Qt::RightButton, Qt::NoModifier, cell);
+                     QContextMenuEvent c(QContextMenuEvent::Mouse, cell, t->mapToGlobal(cell));
+                     QCoreApplication::sendEvent(t.get(), &c);
+                     QTest::mouseRelease(t.get(), Qt::RightButton, Qt::NoModifier, cell);
+                 }),
+                 QByteArray("\x1b[<2;3;2M\x1b[<2;3;2m"));
+        QVERIFY(menu.isEmpty());
+        // Moves are not asked for: nothing.
+        QCOMPARE(toShell(t.get(), [&] { QTest::mouseMove(t.get(), t->pixelOf(3, 5)); }), QByteArray());
+    }
+
+    void dragsGoToAProgramThatAskedForThem() {
+        std::unique_ptr<TerminalView> t(with({"tmux"}));
+        t->write("\x1b[?1002h\x1b[?1006h");
+        QByteArray sent = toShell(t.get(), [&] {
+            QTest::mousePress(t.get(), Qt::LeftButton, Qt::NoModifier, t->pixelOf(0, 0));
+            QMouseEvent move(QEvent::MouseMove, t->pixelOf(0, 4), t->mapToGlobal(t->pixelOf(0, 4)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(t.get(), &move);
+            QTest::mouseRelease(t.get(), Qt::LeftButton, Qt::NoModifier, t->pixelOf(0, 4));
+        });
+        QCOMPARE(sent, QByteArray("\x1b[<0;1;1M\x1b[<32;5;1M\x1b[<0;5;1m"));
+    }
+
+    void withShiftTheMouseStaysLemuris() {
+        std::unique_ptr<TerminalView> t(with({"some text here"}));
+        t->write("\x1b[?1000h\x1b[?1006h");
+        QByteArray sent = toShell(t.get(), [&] {
+            QTest::mousePress(t.get(), Qt::LeftButton, Qt::ShiftModifier, t->pixelOf(0, 0));
+            QMouseEvent move(QEvent::MouseMove, t->pixelOf(0, 4), t->mapToGlobal(t->pixelOf(0, 4)), Qt::NoButton, Qt::LeftButton, Qt::ShiftModifier);
+            QCoreApplication::sendEvent(t.get(), &move);
+            QTest::mouseRelease(t.get(), Qt::LeftButton, Qt::ShiftModifier, t->pixelOf(0, 4));
+        });
+        QCOMPARE(sent, QByteArray());
+        QVERIFY(t->hasSelection());
+        // Without a program asking, a plain click selects as before.
+        std::unique_ptr<TerminalView> plain(with({"some text here"}));
+        QCOMPARE(toShell(plain.get(), [&] { QTest::mouseClick(plain.get(), Qt::LeftButton, Qt::NoModifier, plain->pixelOf(0, 1)); }), QByteArray());
+    }
+
+    void theWheelGoesToTheProgram() {
+        // Asked for the mouse: buttons 4 (up) and 5 (down), one per notch, a touchpad's little turns added up.
+        std::unique_ptr<TerminalView> t(with({"htop"}));
+        t->write("\x1b[?1000h\x1b[?1006h");
+        QPoint at = t->pixelOf(2, 1);
+        QCOMPARE(toShell(t.get(), [&] { wheel(t.get(), at, 120); }), QByteArray("\x1b[<64;2;3M"));
+        QCOMPARE(toShell(t.get(), [&] { wheel(t.get(), at, -240); }), QByteArray("\x1b[<65;2;3M\x1b[<65;2;3M"));
+        QCOMPARE(toShell(t.get(), [&] { wheel(t.get(), at, 60); }), QByteArray());
+        QCOMPARE(toShell(t.get(), [&] { wheel(t.get(), at, 60); }), QByteArray("\x1b[<64;2;3M"));
+        // On the alternate screen without the mouse (less, man): three arrows a notch, as the program's keys ask.
+        std::unique_ptr<TerminalView> less(with({"anna@pc:~$ less log"}));
+        less->write("\x1b[?1049h");
+        QCOMPARE(toShell(less.get(), [&] { wheel(less.get(), at, -120); }), QByteArray("\x1b[B\x1b[B\x1b[B"));
+        less->write("\x1b[?1h");  // application cursor keys
+        QCOMPARE(toShell(less.get(), [&] { wheel(less.get(), at, 120); }), QByteArray("\x1bOA\x1bOA\x1bOA"));
+        // On the plain screen: the scrollback, nothing to the shell.
+        QStringList lines;
+        for (int i = 0; i < 100; i++) lines << QString::number(i);
+        std::unique_ptr<TerminalView> shell(with(lines));
+        QCOMPARE(toShell(shell.get(), [&] { wheel(shell.get(), at, 120); }), QByteArray());
+        QVERIFY(shell->scrolled > 0);
+    }
+
+    static QList<int> lines(TerminalView *t) {
+        QList<int> out;
+        for (const auto &m : t->matches) out << m.line;
+        return out;
+    }
+
+    void theSearchFindsInTheScrollbackAndGoesUpWithEnter() {
+        QStringList all;
+        for (int i = 0; i < 100; i++) all << (i % 30 == 5 ? QString("error at %1").arg(i) : QString("ok %1").arg(i));
+        std::unique_ptr<TerminalView> t(with(all));
+        t->show();
+        QTest::keyClick(t.get(), Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY(t->searching());
+        QTest::keyClicks(t->searchField, "ERROR");
+        // Not minding case, every line: 5, 35, 65, 95; the newest one in view is the current.
+        QCOMPARE(lines(t.get()), (QList<int>{5, 35, 65, 95}));
+        QCOMPARE(t->current, 3);
+        QCOMPARE(t->matches[3].from, 0);
+        QCOMPARE(t->matches[3].to, 5);
+        QCOMPARE(t->matchAt(95, 2), 2);
+        QCOMPARE(t->matchAt(65, 2), 1);
+        QCOMPARE(t->matchAt(95, 6), 0);
+        // Enter goes up, scrolling the view to it; Shift+Enter back down; round from the top to the bottom.
+        QTest::keyClick(t->searchField, Qt::Key_Return);
+        QCOMPARE(t->current, 2);
+        QTest::keyClick(t->searchField, Qt::Key_Return);
+        QTest::keyClick(t->searchField, Qt::Key_Return);
+        QCOMPARE(t->current, 0);
+        QVERIFY(t->firstShownLine() <= 5 && 5 < t->firstShownLine() + t->rows);
+        QTest::keyClick(t->searchField, Qt::Key_Return);
+        QCOMPARE(t->current, 3);
+        QTest::keyClick(t->searchField, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(t->current, 0);
+        QCOMPARE(t->searchCount->text(), QString("1/4"));
+        // Minding case: none.
+        t->matchCase->setChecked(true);
+        QVERIFY(t->matches.empty());
+        QCOMPARE(t->searchCount->text(), T("terminal.search.none"));
+        // Esc closes it: no matches lit, the keys back to the terminal, the view at the bottom.
+        QTest::keyClick(t->searchField, Qt::Key_Escape);
+        QVERIFY(!t->searching());
+        QVERIFY(t->matches.empty());
+        QCOMPARE(t->scrolled, 0);
+        // The lens opens it and, open, closes it.
+        t->toggleSearch();
+        QVERIFY(t->searching());
+        t->toggleSearch();
+        QVERIFY(!t->searching());
+    }
+
+    void theSearchTakesARegexAndWideCharacters() {
+        std::unique_ptr<TerminalView> t(with({"port 22 and port 8080", "\u4e2d\u6587 port 443"}));
+        t->openSearch();
+        t->useRegex->setChecked(true);
+        t->searchField->setText("port \\d+");
+        QCOMPARE(lines(t.get()), (QList<int>{0, 0, 1}));
+        QCOMPARE(t->matches[1].from, 12);
+        QCOMPARE(t->matches[1].to, 21);
+        // After two characters two cells wide each: column 5.
+        QCOMPARE(t->matches[2].from, 5);
+        QCOMPARE(t->matches[2].to, 13);
+        t->searchField->setText("port (");
+        QVERIFY(t->matches.empty());
+        QCOMPARE(t->searchCount->text(), T("terminal.search.invalid"));
+    }
+
+    void aSelectionIsWhatTheSearchLooksFor() {
+        std::unique_ptr<TerminalView> t(with({"anna@pc:~$ systemctl status nginx", "nginx.service - A web server"}));
+        t->selStart = {0, 28};
+        t->selEnd = {0, 33};
+        t->openSearch();
+        QCOMPARE(t->searchField->text(), QString("nginx"));
+        QCOMPARE(t->matches.size(), size_t(2));
+    }
+
+    void newOutputKeepsTheCurrentMatch() {
+        std::unique_ptr<TerminalView> t(with({"a x", "b x", "c"}));
+        t->openSearch();
+        t->searchField->setText("x");
+        QTest::keyClick(t->searchField, Qt::Key_Return);
+        QCOMPARE(t->current, 0);
+        t->write("\r\nd x");
+        t->search(true);
+        QCOMPARE(t->matches.size(), size_t(3));
+        QCOMPARE(t->current, 0);
+    }
+
+    void theProgramChoosesTheCursorsShape() {
+        std::unique_ptr<TerminalView> t(with({"vim"}));
+        QCOMPARE(t->cursorShape, int(VTERM_PROP_CURSORSHAPE_BLOCK));
+        t->write("\x1b[6 q");  // insert mode: a bar
+        QCOMPARE(t->cursorShape, int(VTERM_PROP_CURSORSHAPE_BAR_LEFT));
+        QVERIFY(!t->grab().isNull());
+        t->write("\x1b[4 q");
+        QCOMPARE(t->cursorShape, int(VTERM_PROP_CURSORSHAPE_UNDERLINE));
+        QVERIFY(!t->grab().isNull());
+        t->write("\x1b[2 q");
+        QCOMPARE(t->cursorShape, int(VTERM_PROP_CURSORSHAPE_BLOCK));
+    }
+
+    void struckOutTextIsDrawnStruckOut() {
+        // The same letters, plain and struck out: the second has a line through the middle of its cells.
+        std::unique_ptr<TerminalView> t(with({"MMMM \x1b[9mMMMM\x1b[29m"}));
+        QImage shot = t->grab().toImage();
+        int y = t->pixelOf(0, 0).y();
+        auto lit = [&](int col) {
+            int n = 0;
+            for (int x = t->pixelOf(0, col).x() - t->cellW / 2; x < t->pixelOf(0, col).x() + t->cellW / 2; x++)
+                for (int dy = -2; dy <= 2; dy++) n += qGray(shot.pixel(x, y + dy)) > 100;
+            return n;
+        };
+        int plain = lit(0) + lit(1) + lit(2) + lit(3), struck = lit(5) + lit(6) + lit(7) + lit(8);
+        QVERIFY2(struck > plain, qPrintable(QString("%1 vs %2").arg(struck).arg(plain)));
+    }
+
+    void aThirdClickTakesTheWholeLine() {
+        std::unique_ptr<TerminalView> t(with({"first line", "systemctl restart nginx.service", "last"}));
+        QPoint at = t->pixelOf(1, 12);
+        QTest::mouseDClick(t.get(), Qt::LeftButton, Qt::NoModifier, at);
+        QCOMPARE(t->textBetween(t->selStart, t->selEnd), QString("restart"));
+        QTest::mouseClick(t.get(), Qt::LeftButton, Qt::NoModifier, at);
+        QCOMPARE(t->textBetween(t->selStart, t->selEnd), QString("systemctl restart nginx.service"));
+        // Later, a click is a click again.
+        t->lastDouble.invalidate();
+        QTest::mouseClick(t.get(), Qt::LeftButton, Qt::NoModifier, at);
+        QVERIFY(!t->hasSelection());
+    }
+
+    static QString linkAt(TerminalView *t, int line, int col) { return t->linkAt(Point{line, col}).url; }
+
+    void addressesInTheTextAreLinks() {
+        std::unique_ptr<TerminalView> t(with({"see https://example.org/a_(b) now.", "(docs: https://x.org/a/b?c=1).", "ftp://f.org and www.no.org"}));
+        QCOMPARE(linkAt(t.get(), 0, 4), QString("https://example.org/a_(b)"));
+        QCOMPARE(linkAt(t.get(), 0, 28), QString("https://example.org/a_(b)"));
+        QCOMPARE(linkAt(t.get(), 0, 30), QString());
+        QCOMPARE(linkAt(t.get(), 1, 10), QString("https://x.org/a/b?c=1"));
+        QCOMPARE(linkAt(t.get(), 1, 28), QString());  // the bracket after it
+        QCOMPARE(linkAt(t.get(), 2, 0), QString("ftp://f.org"));
+        QCOMPARE(linkAt(t.get(), 2, 20), QString());  // no scheme, no link
+    }
+
+    void linksAProgramMarksWithOsc8() {
+        std::unique_ptr<TerminalView> t(with({""}));
+        t->write("\x1b]8;;https://lemuri.dev/doc\x1b\\click here\x1b]8;;\x1b\\ and \x1b]8;id=1;https://b.org\aB\x1b]8;;\a");
+        QCOMPARE(linkAt(t.get(), 0, 0), QString("https://lemuri.dev/doc"));
+        QCOMPARE(linkAt(t.get(), 0, 9), QString("https://lemuri.dev/doc"));
+        QCOMPARE(linkAt(t.get(), 0, 10), QString());
+        QCOMPARE(linkAt(t.get(), 0, 15), QString("https://b.org"));
+        // Still there once the line has gone up into the scrollback.
+        for (int i = 0; i < 60; i++) t->write("\r\nmore");
+        int line = int(t->scrollback.size()) + t->rows - 61;
+        QCOMPARE(linkAt(t.get(), line, 3), QString("https://lemuri.dev/doc"));
+        // Written over (a cleared screen, other text there): no link any more.
+        std::unique_ptr<TerminalView> u(with({""}));
+        u->write("\x1b]8;;https://a.org\x1b\\abc\x1b]8;;\x1b\\\r\x1b[2Kxyz");
+        QCOMPARE(linkAt(u.get(), 0, 1), QString());
+    }
+
+    void aLinkUnderTheMouseIsReadyAtOnce() {
+        std::unique_ptr<TerminalView> t(with({"go to https://example.org now"}));
+        t->hoverLink(t->pixelOf(0, 10), Qt::NoModifier);
+        QCOMPARE(t->linkHover.url, QString("https://example.org"));
+        QVERIFY(t->linkReady);
+        QCOMPARE(t->QWidget::cursor().shape(), Qt::PointingHandCursor);
+        // With Shift the mouse selects: no hand.
+        t->hoverLink(t->pixelOf(0, 10), Qt::ShiftModifier);
+        QVERIFY(!t->linkReady);
+        // A program that takes the mouse: underlined, but ready only with Ctrl.
+        t->write("\x1b[?1000h");
+        t->hoverLink(t->pixelOf(0, 10), Qt::NoModifier);
+        QVERIFY(!t->linkReady);
+        QCOMPARE(t->QWidget::cursor().shape(), Qt::ArrowCursor);
+        t->hoverLink(t->pixelOf(0, 10), Qt::ControlModifier);
+        QVERIFY(t->linkReady);
+        // Off the link: nothing underlined.
+        t->hoverLink(t->pixelOf(0, 1), Qt::NoModifier);
+        QVERIFY(t->linkHover.url.isEmpty());
+    }
+
+    void aClickOpensOnlyWebAddresses() {
+        Opened opened;
+        QDesktopServices::setUrlHandler("https", &opened, "open");
+        QDesktopServices::setUrlHandler("file", &opened, "open");
+        std::unique_ptr<TerminalView> t(with({"go to https://example.org now"}));
+        t->write("\r\n\x1b]8;;file:///etc/passwd\x1b\\secret\x1b]8;;\x1b\\");
+        // A drag from the link selects, it does not open.
+        QTest::mousePress(t.get(), Qt::LeftButton, Qt::NoModifier, t->pixelOf(0, 8));
+        QMouseEvent move(QEvent::MouseMove, QPointF(t->pixelOf(0, 14)), t->mapToGlobal(QPointF(t->pixelOf(0, 14))), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(t.get(), &move);
+        QTest::mouseRelease(t.get(), Qt::LeftButton, Qt::NoModifier, t->pixelOf(0, 14));
+        QVERIFY(opened.urls.isEmpty());
+        QVERIFY(t->hasSelection());
+        // A plain click opens it; so does Ctrl+click.
+        QTest::mouseClick(t.get(), Qt::LeftButton, Qt::NoModifier, t->pixelOf(0, 8));
+        QCOMPARE(opened.urls, (QList<QUrl>{QUrl("https://example.org")}));
+        QTest::mouseClick(t.get(), Qt::LeftButton, Qt::ControlModifier, t->pixelOf(0, 8));
+        QCOMPARE(opened.urls.size(), 2);
+        // Shift+click selects.
+        QTest::mouseClick(t.get(), Qt::LeftButton, Qt::ShiftModifier, t->pixelOf(0, 8));
+        QCOMPARE(opened.urls.size(), 2);
+        opened.urls.removeLast();
+        // A file of the server, or anything but a web address: nothing.
+        QTest::mouseClick(t.get(), Qt::LeftButton, Qt::ControlModifier, t->pixelOf(1, 2));
+        QTest::mouseClick(t.get(), Qt::LeftButton, Qt::NoModifier, t->pixelOf(1, 2));
+        QCOMPARE(opened.urls.size(), 1);
+        QVERIFY(!TerminalView::opens(QUrl("javascript:alert(1)")));
+        QVERIFY(!TerminalView::opens(QUrl("https://")));
+        QDesktopServices::unsetUrlHandler("https");
+        QDesktopServices::unsetUrlHandler("file");
+    }
+
+    void resettingModesLeavesTheTextAndTurnsOffWhatAProgramLeftOn() {
+        std::unique_ptr<TerminalView> t(with({"one", "two"}));
+        // Not in the alternate screen: the cursor stays where it is.
+        t->resetModes();
+        QCOMPARE(t->cursor.row, 1);
+        // vim with the mouse and a bar cursor, then the connection goes: all of it off, the shell's screen back.
+        t->write("\x1b[?1049h\x1b[?1002h\x1b[6 q\x1b[?25lvim");
+        QVERIFY(t->altScreen && t->mouseMode && !t->cursorShown);
+        t->resetModes();
+        QVERIFY(!t->altScreen);
+        QCOMPARE(t->mouseMode, 0);
+        QVERIFY(t->cursorShown);
+        QCOMPARE(t->cursorShape, int(VTERM_PROP_CURSORSHAPE_BLOCK));
+        QCOMPARE(t->lineText(int(t->scrollback.size()) + 1).trimmed(), QString("two"));
+    }
+
+    void theScrollbackKeepsLinesWithoutTheirBlankEnd() {
+        std::unique_ptr<TerminalView> t(with({"short", "\x1b[44m    \x1b[0m"}));
+        for (int i = 0; i < 40; i++) t->write("\r\nfill");
+        QCOMPARE(t->scrollback[0].size(), size_t(5));          // "short", not the whole width
+        QCOMPARE(t->scrollback[1].size(), size_t(4));          // a coloured bar is kept
+        QCOMPARE(t->lineText(0), QString("short"));
+        QVERIFY(t->cellAt(0, 50).chars[0] == 0);               // past what was kept: blank
+        // Taller: the lines come back from the scrollback, whole.
+        int before = int(t->scrollback.size());
+        t->resize(800, 900);
+        QResizeEvent grow(t->size(), QSize(800, 400));
+        QCoreApplication::sendEvent(t.get(), &grow);
+        QVERIFY(int(t->scrollback.size()) < before);
+        QVERIFY(t->whereIs("short").x() >= 0);
+        QVERIFY(!t->grab().isNull());
+    }
+
+    void theScrollbackSettingTrimsAtOnce() {
+        QStringList lines;
+        for (int i = 0; i < 3000; i++) lines << QString("line %1").arg(i);
+        std::unique_ptr<TerminalView> t(with(lines));
+        QVERIFY(int(t->scrollback.size()) > 2000);
+        t->scrolled = int(t->scrollback.size());
+        TerminalView::setScrollback(1000);
+        QCOMPARE(int(t->scrollback.size()), 1000);
+        QVERIFY(t->scrolled <= 1000);
+        QVERIFY(t->lineText(int(t->scrollback.size()) - 1).startsWith("line "));
+        TerminalView::setScrollback(5);  // below the least: the least
+        QCOMPARE(int(t->scrollback.size()), TerminalView::MIN_SCROLLBACK);
+        TerminalView::setScrollback(TerminalView::DEFAULT_SCROLLBACK);
+    }
+
+    void aProgramPutsTextInTheClipboard() {
+        std::unique_ptr<TerminalView> t(with({"tmux"}));
+        QApplication::clipboard()->setText("before");
+        // OSC 52 "c;base64", as tmux and neovim send it, ended by BEL or ST.
+        t->write("\x1b]52;c;" + QString::fromLatin1(QByteArray("copied from the server").toBase64()) + "\a");
+        QCOMPARE(QApplication::clipboard()->text(), QString("copied from the server"));
+        t->write("\x1b]52;;" + QString::fromLatin1(QString("caffè").toUtf8().toBase64()) + "\x1b\\");
+        QCOMPARE(QApplication::clipboard()->text(), QString("caffè"));
+        // Asked to read it: nothing sent back, nothing changed. Not base64: ignored.
+        QSignalSpy sent(t.get(), &TerminalView::input);
+        t->write("\x1b]52;c;?\a\x1b]52;c;not*base64!\a");
+        QVERIFY(sent.isEmpty());
+        QCOMPARE(QApplication::clipboard()->text(), QString("caffè"));
+    }
+
+    void programsAskForNotificationsAndRingTheBell() {
+        std::unique_ptr<TerminalView> t(with({""}));
+        QSignalSpy note(t.get(), &TerminalView::notified), rang(t.get(), &TerminalView::bell);
+        t->write("\x1b]9;Backup finished\a");
+        t->write("\x1b]777;notify;make;done in 3\x01 minutes\a");
+        t->write("\x1b]9;4;1;50\a");  // ConEmu's progress: not a message
+        t->write("\x1b]777;other;x\a");
+        QCOMPARE(note.size(), 2);
+        QCOMPARE(note[0][0].toString(), QString());
+        QCOMPARE(note[0][1].toString(), QString("Backup finished"));
+        QCOMPARE(note[1][0].toString(), QString("make"));
+        QCOMPARE(note[1][1].toString(), QString("done in 3 minutes"));  // the control character gone
+        t->write("ding\a");
+        QCOMPARE(rang.size(), 1);
+        // A BEL that ends a title (OSC 0) is not a bell.
+        t->write("\x1b]0;title\a");
+        QCOMPARE(rang.size(), 1);
     }
 
     // Scrolled all the way back, then made taller: the screen takes lines back from the scrollback, and the view

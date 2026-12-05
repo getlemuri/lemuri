@@ -61,6 +61,10 @@ public:
     void recentBeside(QWidget *button);
     /** Right click on a terminal: copy, paste, split, upload, close the pane. */
     QMenu *terminalMenu(Session *s);
+    /** The forwards of a terminal's host: each one started or stopped with a click, opened in the browser, managed. */
+    QMenu *tunnelMenu(Session *s);
+    /** The forwards of a host, added, changed and removed; saved with the host. */
+    void tunnelsDialog(const QString &hostId);
     /** Disconnect, Edit, Move, Send, Remove: the head of the host page. */
     QList<QWidget *> hostButtons(const QString &id);
     /** The band over a terminal: the host's name (not on a local shell), then the commands for its right end. */

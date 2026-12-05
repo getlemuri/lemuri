@@ -2,7 +2,7 @@
 """An SSH server for the tests (paramiko), on loopback and a free port printed on the first line: password "secret" for
 any user, the keys of the authorized_keys file given as second argument, a /bin/sh shell on a terminal, commands run by
 /bin/sh -c (the monitoring sends pipes, $(...) and several lines), SFTP inside the folder given as first argument (seen
-as "/") and forwarding, to be a jump host. The host key is kept beside that folder (sshd-host.key), so a second start
+as "/"), forwarding, to be a jump host and for ssh -L and -D, and remote forwarding (ssh -R) on loopback. The host key is kept beside that folder (sshd-host.key), so a second start
 has the same one. Quits when its standard input closes.
 
     tests/sshd/test_sshd.py ROOT [AUTHORIZED_KEYS]
@@ -155,8 +155,10 @@ class Server(paramiko.ServerInterface):
         self.pty = {}  # channel id -> (term, cols, rows)
         self.shells = set()
         self.commands = {}
-        self.forwards = {}  # channel id -> (host, port)
+        self.forwards = {}  # channel id -> the socket connected to where it goes
         self.ready = threading.Condition()
+        self.transport = None
+        self.listening = {}  # (address, port) -> socket, for ssh -R
 
     def get_allowed_auths(self, username):
         return "password,publickey" if self.authorized else "password"
@@ -171,10 +173,48 @@ class Server(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
 
     def check_channel_direct_tcpip_request(self, chanid, origin, destination):
+        # Connected first, as OpenSSH does: a closed port is refused at once, not opened and then closed.
+        try:
+            s = socket.create_connection(destination, timeout=10)
+        except OSError:
+            return paramiko.OPEN_FAILED_CONNECT_FAILED
+        s.settimeout(None)
         with self.ready:
-            self.forwards[chanid] = destination
+            self.forwards[chanid] = s
             self.ready.notify_all()
         return paramiko.OPEN_SUCCEEDED
+
+    def check_port_forward_request(self, address, port):
+        """ssh -R: a port of this server, on loopback whatever was asked; each connection to it comes back as a channel."""
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            listener.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+        listener.listen(16)
+        port = listener.getsockname()[1]
+        self.listening[(address, port)] = listener
+        threading.Thread(target=self.serve_forward, args=(listener, address, port), daemon=True).start()
+        return port
+
+    def cancel_port_forward_request(self, address, port):
+        listener = self.listening.pop((address, port), None)
+        if listener:
+            listener.close()
+
+    def serve_forward(self, listener, address, port):
+        while True:
+            try:
+                s, peer = listener.accept()
+            except OSError:
+                return
+            try:
+                channel = self.transport.open_forwarded_tcpip_channel(peer, (address, port))
+            except (paramiko.SSHException, EOFError, OSError):
+                s.close()
+                continue
+            threading.Thread(target=join, args=(channel, s), daemon=True).start()
 
     def check_channel_pty_request(self, channel, term, width, height, pw, ph, modes):
         self.pty[channel.get_id()] = [width, height]
@@ -252,14 +292,10 @@ def finish(channel, code):
         pass
 
 
-def forward(channel, destination):
-    try:
-        s = socket.create_connection(destination, timeout=10)
-    except OSError:
-        channel.close()
-        return
-    s.settimeout(None)
 
+
+def join(channel, s):
+    """Bytes both ways between a channel and a socket, until both are done."""
     def closed():
         try:
             s.shutdown(socket.SHUT_WR)
@@ -274,6 +310,7 @@ def client(sock, host_key, authorized):
     t.add_server_key(host_key)
     t.set_subsystem_handler("sftp", SFTPServer, Sftp)
     server = Server(authorized)
+    server.transport = t
     try:
         t.start_server(server=server)
     except (paramiko.SSHException, EOFError, OSError):
@@ -283,9 +320,12 @@ def client(sock, host_key, authorized):
         if channel is None:
             continue
         with server.ready:
-            destination = server.forwards.pop(channel.get_id(), None)
-        if destination:
-            threading.Thread(target=forward, args=(channel, destination), daemon=True).start()
+            connected = server.forwards.pop(channel.get_id(), None)
+        if connected:
+            threading.Thread(target=join, args=(channel, connected), daemon=True).start()
+    # The connection gone: its remote forwards go with it, as with OpenSSH.
+    for listener in list(server.listening.values()):
+        listener.close()
 
 
 def main():

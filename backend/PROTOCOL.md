@@ -100,6 +100,23 @@ Event `stall {session, stalled, ms}` for an SSH shell whose server stopped ackno
 VPN gone): `stalled: true` with how long it has been so, `false` once it answers again (or the shell ends).
 Tabs, splits and the local shell that replaces an SSH shell ended with `exit` are the frontend's.
 
+### Tunnels (port forwarding on a session's connection)
+
+A host's forwards are in its `tunnels` list (see `ssh/Tunnel.h`): `{name?, kind: local|remote|socks, bind?, port,
+toHost, toPort, auto}`, saved with `host.save` like any field. They run on the connection of one SSH session; those
+marked `auto` start when a session of the host connects, unless another session of the host runs them already. They
+stop with their session.
+
+| op | params | ok |
+|---|---|---|
+| `tunnel.list` | `session` | the list below; first stops what runs of a forward no longer in the host (removed or changed) |
+| `tunnel.start` | `session, tunnel` (its `key`) | the list below; an error if it cannot (port taken, refused) |
+| `tunnel.stop` | `session, tunnel` | the list below |
+
+Each item: the saved fields, `key` (what to name it by), `command` (as ssh is given it: `-L 8006:localhost:8006`),
+`state: on|off|error`, `connections` and `listening` (the port) when on, `error` when it failed or ended by itself.
+Event `tunnels {session, tunnels}` whenever that changes: started, stopped, a connection opened or closed.
+
 ## Transfers (SFTP on a session's connection)
 
 | op | params | ok |

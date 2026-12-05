@@ -1,15 +1,21 @@
 #include "terminal/TerminalView.h"
 #include "app/tools/Texts.h"
+#include "widgets/look/Icons.h"
 #include "widgets/look/Theme.h"
 
 #include <QApplication>
 #include <QClipboard>
 #include <QFontDatabase>
 #include <QFontMetrics>
+#include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QElapsedTimer>
+#include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QToolButton>
 #include <QMimeData>
 #include <QRegularExpression>
 #include <QToolTip>
@@ -20,13 +26,22 @@
 #include <cmath>
 
 namespace {
-constexpr int MAX_SCROLLBACK = 5000;
+/** Lines kept above the screen, from the settings (setScrollback). */
+int maxScrollback = TerminalView::DEFAULT_SCROLLBACK;
 // Margins: 6 px on the left, 4 above, 2 below; then the 12 px scroll bar on the right.
 constexpr int PAD_X = 6, PAD_Y = 4, PAD_BOTTOM = 2, SCROLL_BAR = 12;
 // The theme's (see Theme::apply), read when used.
 const QColor &BACKGROUND = Theme::terminalBg;
 const QColor &FOREGROUND = Theme::terminalFg;
 const QColor &SELECTION = Theme::terminalSelection;
+
+/** A match of the search: amber, the current one brighter, with text that reads on it (dark or light terminal). */
+QColor matchColour(bool current, bool text) {
+    bool light = BACKGROUND.lightness() > 128;
+    if (text) return current ? QColor("#1a1a1a") : (light ? QColor("#1a1a1a") : FOREGROUND);
+    if (current) return QColor("#f0b429");
+    return light ? QColor("#fde68a") : QColor("#5e4a12");
+}
 // The font of setLook(), and the terminals that take it at once.
 QString lookFamily;
 int lookPx = TerminalView::DEFAULT_PX;
@@ -86,9 +101,29 @@ TerminalView::TerminalView(QWidget *parent) : QWidget(parent) {
         c.settermprop = &TerminalView::onProp;
         c.sb_pushline = &TerminalView::onPushLine;
         c.sb_popline = &TerminalView::onPopLine;
+        c.bell = &TerminalView::onBell;
         return c;
     }();
     vterm_screen_set_callbacks(screen, &callbacks, this);
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 2
+    // What libvterm does not know itself: OSC 8, the links.
+    static VTermStateFallbacks fallbacks = [] {
+        VTermStateFallbacks f{};
+        f.osc = &TerminalView::onOsc;
+        return f;
+    }();
+    vterm_screen_set_unrecognised_fallbacks(screen, &fallbacks, this);
+#endif
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
+    // OSC 52, which libvterm 0.3 reads itself (base64 decoded): what a program copies goes to the clipboard. Asked
+    // to read the clipboard, it gets no answer.
+    static VTermSelectionCallbacks selection = [] {
+        VTermSelectionCallbacks c{};
+        c.set = &TerminalView::onSelection;
+        return c;
+    }();
+    vterm_state_set_selection_callbacks(vterm_obtain_state(vt), &selection, this, selectionBuffer, sizeof selectionBuffer);
+#endif
     vterm_screen_enable_altscreen(screen, 1);
     colours();
     // A change of theme: the new colours, the text as it is.
@@ -217,6 +252,9 @@ void TerminalView::feed(const QString &text) {
     // New output brings the view back to the bottom, as in every terminal.
     scrolled = 0;
     hover = NameHit{};
+    linkHover = LinkHit{};
+    linkReady = false;
+    if (searching()) searchAgain->start();
 }
 
 // ── libvterm callbacks ──
@@ -238,6 +276,11 @@ int TerminalView::onProp(VTermProp prop, VTermValue *value, void *self) {
     auto *t = static_cast<TerminalView *>(self);
     if (prop == VTERM_PROP_CURSORVISIBLE) t->cursorShown = value->boolean;
     else if (prop == VTERM_PROP_ALTSCREEN) t->altScreen = value->boolean;
+    else if (prop == VTERM_PROP_MOUSE) t->mouseMode = value->number;
+    else if (prop == VTERM_PROP_CURSORSHAPE) {
+        t->cursorShape = value->number;
+        t->update();
+    }
 #if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 2
     else if (prop == VTERM_PROP_TITLE) t->setWindowTitle(QString::fromUtf8(value->string.str, int(value->string.len)));
 #else
@@ -248,22 +291,49 @@ int TerminalView::onProp(VTermProp prop, VTermValue *value, void *self) {
 
 int TerminalView::onPushLine(int columns, const VTermScreenCell *cells, void *self) {
     auto *t = static_cast<TerminalView *>(self);
-    t->scrollback.emplace_back(cells, cells + columns);
-    if (int(t->scrollback.size()) > MAX_SCROLLBACK) t->scrollback.pop_front();
+    // Kept without the blank cells at its end (most lines are much shorter than the terminal): a long scrollback
+    // then takes a fraction of the memory. A blank cell with a colour of its own (a coloured bar) is kept.
+    int used = columns;
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 2
+    while (used > 0 && cells[used - 1].chars[0] == 0 && VTERM_COLOR_IS_DEFAULT_BG(&cells[used - 1].bg) && !cells[used - 1].attrs.reverse) used--;
+#endif
+    t->scrollback.emplace_back(cells, cells + used);
+    t->trimScrollback();
     return 1;
+}
+
+void TerminalView::trimScrollback() {
+    bool trimmed = false;
+    while (int(scrollback.size()) > maxScrollback) {
+        scrollback.pop_front();
+        dropped++;
+        trimmed = true;
+    }
+    if (trimmed) scrolled = std::min(scrolled, int(scrollback.size()));
+}
+
+void TerminalView::setScrollback(int lines) {
+    maxScrollback = std::clamp(lines, MIN_SCROLLBACK, MAX_SCROLLBACK);
+    for (TerminalView *t : std::as_const(terminals)) {
+        t->trimScrollback();
+        t->update();
+    }
 }
 
 int TerminalView::onPopLine(int columns, VTermScreenCell *cells, void *self) {
     auto *t = static_cast<TerminalView *>(self);
     if (t->scrollback.empty()) return 0;
     const Line &l = t->scrollback.back();
+    // Past what was kept of it: blank cells in the default colours.
+    VTermColor fg, bg;
+    vterm_state_get_default_colors(vterm_obtain_state(t->vt), &fg, &bg);
     for (int i = 0; i < columns; i++) {
         if (i < int(l.size())) cells[i] = l[size_t(i)];
         else {
             cells[i] = VTermScreenCell{};
             cells[i].width = 1;
-            cells[i].fg = l.empty() ? VTermColor{} : l[0].fg;
-            cells[i].bg = l.empty() ? VTermColor{} : l[0].bg;
+            cells[i].fg = fg;
+            cells[i].bg = bg;
         }
     }
     t->scrollback.pop_back();
@@ -272,8 +342,112 @@ int TerminalView::onPopLine(int columns, VTermScreenCell *cells, void *self) {
     return 1;
 }
 
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 2
+int TerminalView::onOsc(int command, VTermStringFragment frag, void *self) {
+    // 8: links; 52: text for the clipboard; 9 and 777: a notification.
+    if (command != 8 && command != 52 && command != 9 && command != 777) return 0;
+    auto *t = static_cast<TerminalView *>(self);
+    if (frag.initial) t->oscPiece.clear();
+    // A link of a few kB at most; what is copied, up to a few MB (base64).
+    qsizetype most = command == 52 ? 8 * 1024 * 1024 : 8192;
+    if (t->oscPiece.size() < most) t->oscPiece.append(frag.str, qsizetype(frag.len));
+    if (!frag.final) return 1;
+    if (command == 8) t->osc8(t->oscPiece);
+    else if (command == 52) t->osc52(t->oscPiece);
+    else t->oscNotify(command, t->oscPiece);
+    return 1;
+}
+#endif
+
+int TerminalView::onBell(void *self) {
+    emit static_cast<TerminalView *>(self)->bell();
+    return 1;
+}
+
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
+int TerminalView::onSelection(VTermSelectionMask mask, VTermStringFragment frag, void *self) {
+    auto *t = static_cast<TerminalView *>(self);
+    if (frag.initial) t->clipPiece.clear();
+    if (t->clipPiece.size() < 6 * 1024 * 1024) t->clipPiece.append(frag.str, qsizetype(frag.len));
+    if (frag.final) t->copyFromProgram(QString::fromUtf8(t->clipPiece), mask & (VTERM_SELECTION_CLIPBOARD | VTERM_SELECTION_SELECT),
+                                       mask & VTERM_SELECTION_PRIMARY);
+    return 1;
+}
+#endif
+
+void TerminalView::copyFromProgram(const QString &text, bool clipboard, bool primary) {
+    // Nothing (what was sent was not base64): the clipboard keeps what it had.
+    if (text.isEmpty()) return;
+    if (clipboard) QApplication::clipboard()->setText(text, QClipboard::Clipboard);
+    if (primary && QApplication::clipboard()->supportsSelection()) QApplication::clipboard()->setText(text, QClipboard::Selection);
+    // Said near the cursor: a copy in tmux or vim is otherwise silent.
+    if (isVisible()) hint(T("terminal.copiedByProgram"), mapToGlobal(pixelOf(cursor.row, cursor.col)));
+}
+
+void TerminalView::osc52(const QByteArray &body) {
+    // "targets;base64": c the clipboard, p the primary selection (several may be given); "?" asks to read it,
+    // which is never answered: what is in the clipboard is not the server's business.
+    qsizetype semi = body.indexOf(';');
+    if (semi < 0) return;
+    QByteArray targets = body.left(semi), data = body.mid(semi + 1);
+    if (data == "?" || data.size() >= 8 * 1024 * 1024) return;
+    auto decoded = QByteArray::fromBase64Encoding(data, QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded) return;
+    // As libvterm 0.3 does it: no target is the clipboard.
+    copyFromProgram(QString::fromUtf8(*decoded), targets.isEmpty() || targets.contains('c') || targets.contains('s'), targets.contains('p'));
+}
+
+void TerminalView::oscNotify(int command, const QByteArray &body) {
+    QString text = QString::fromUtf8(body), title, message;
+    if (command == 777) {
+        // rxvt's "notify;title;body".
+        QStringList parts = text.split(';');
+        if (parts.size() < 2 || parts[0] != "notify") return;
+        title = parts.value(1);
+        message = parts.mid(2).join(';');
+    } else {
+        // "9;text" (iTerm2, Windows Terminal); "9;4;..." is ConEmu's progress, not a message.
+        if (QRegularExpression("^\\d+;").match(text).hasMatch()) return;
+        message = text;
+    }
+    auto clean = [](QString s) {
+        s.remove(QRegularExpression("[\\x00-\\x1f\\x7f]"));
+        return s.trimmed().left(300);
+    };
+    title = clean(title);
+    message = clean(message);
+    if (title.isEmpty() && message.isEmpty()) return;
+    emit notified(title, message);
+}
+
+void TerminalView::osc8(const QByteArray &body) {
+    // "params;URI": an empty URI closes the link opened before.
+    qsizetype semi = body.indexOf(';');
+    QString url = semi < 0 ? QString() : QString::fromUtf8(body.mid(semi + 1));
+    VTermPos at;
+    vterm_state_get_cursorpos(vterm_obtain_state(vt), &at);
+    qint64 line = dropped + qint64(scrollback.size()) + at.row;
+    if (linkOpen) {
+        linkOpen = false;
+        opening.toLine = line;
+        opening.toCol = at.col;
+        Point from{int(opening.fromLine - dropped), opening.fromCol}, to{int(line - dropped), at.col};
+        opening.text = from < to ? textBetween(from, to) : QString();
+        if (!opening.text.isEmpty()) {
+            links.push_back(opening);
+            if (links.size() > 2000) links.pop_front();
+        }
+    }
+    if (url.isEmpty()) return;
+    linkOpen = true;
+    opening = Link{line, line, at.col, at.col, url, {}};
+}
+
 void TerminalView::onOutput(const char *s, size_t len, void *self) {
-    emit static_cast<TerminalView *>(self)->input(QByteArray(s, qsizetype(len)));
+    auto *t = static_cast<TerminalView *>(self);
+    QByteArray bytes(s, qsizetype(len));
+    if (t->toThisShell) emit t->command(bytes);
+    else emit t->input(bytes);
 }
 
 // ── Drawing ──
@@ -332,7 +506,12 @@ void TerminalView::paintEvent(QPaintEvent *) {
             QColor fg = colour(cell.fg, true), bg = colour(cell.bg, false);
             if (reverse) std::swap(fg, bg);
             if (selected) bg = SELECTION;
-            bool bold = cell.attrs.bold, italic = cell.attrs.italic, underline = cell.attrs.underline;
+            int lit = matches.empty() ? 0 : matchAt(line, col);
+            if (lit) {
+                bg = matchColour(lit == 2, false);
+                fg = matchColour(lit == 2, true);
+            }
+            bool bold = cell.attrs.bold, italic = cell.attrs.italic, underline = cell.attrs.underline, strike = cell.attrs.strike;
 
             QString text;
             int start = col;
@@ -343,8 +522,13 @@ void TerminalView::paintEvent(QPaintEvent *) {
                 QColor f = colour(c.fg, true), g = colour(c.bg, false);
                 if (c.attrs.reverse) std::swap(f, g);
                 if (sel) g = SELECTION;
+                int l = matches.empty() ? 0 : matchAt(line, col);
+                if (l) {
+                    g = matchColour(l == 2, false);
+                    f = matchColour(l == 2, true);
+                }
                 if (col > start && (f != fg || g != bg || bool(c.attrs.bold) != bold || bool(c.attrs.italic) != italic
-                        || bool(c.attrs.underline) != underline || c.width > 1)) break;
+                        || bool(c.attrs.underline) != underline || bool(c.attrs.strike) != strike || c.width > 1)) break;
                 if (c.chars[0] == 0) text += QLatin1Char(' ');
                 else for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && c.chars[i]; i++) text += QString::fromUcs4(reinterpret_cast<const char32_t *>(&c.chars[i]), 1);
                 col += std::max(1, int(c.width));
@@ -356,16 +540,23 @@ void TerminalView::paintEvent(QPaintEvent *) {
             f.setBold(bold);
             f.setItalic(italic);
             f.setUnderline(underline);
+            f.setStrikeOut(strike);
             p.setFont(f);
             p.setPen(fg);
             p.drawText(x, y + ascent, text);
         }
     }
 
-    // The cursor: a block, hollow when another window has the keyboard.
+    // The cursor: a block, hollow when another window has the keyboard; a bar or an underline when the program asks
+    // (vim in insert mode, DECSCUSR).
     if (cursorShown && cursorRow >= 0 && cursorRow < rows) {
         QRect c(PAD_X + cursor.col * cellW, PAD_Y + cursorRow * cellH, cellW, cellH);
-        if (hasFocus()) {
+        int thin = std::max(2, cellH / 8);
+        if (cursorShape == VTERM_PROP_CURSORSHAPE_BAR_LEFT) {
+            p.fillRect(QRect(c.left(), c.top(), thin, c.height()), FOREGROUND);
+        } else if (cursorShape == VTERM_PROP_CURSORSHAPE_UNDERLINE) {
+            p.fillRect(QRect(c.left(), c.bottom() - thin + 1, c.width(), thin), FOREGROUND);
+        } else if (hasFocus()) {
             p.fillRect(c, FOREGROUND);
             VTermScreenCell under = cellAt(int(scrollback.size()) + cursor.row, cursor.col);
             if (under.chars[0]) {
@@ -378,6 +569,14 @@ void TerminalView::paintEvent(QPaintEvent *) {
             p.drawRect(c.adjusted(0, 0, -1, -1));
         }
     }
+    // The link under the mouse with Ctrl held, underlined, line by line.
+    if (!linkHover.url.isEmpty()) {
+        for (int line = std::max(linkHover.from.line, top); line <= std::min(linkHover.to.line, top + rows - 1); line++) {
+            int from = line == linkHover.from.line ? linkHover.from.col : 0, to = line == linkHover.to.line ? linkHover.to.col : cols;
+            int y = PAD_Y + (line - top) * cellH + ascent + 2;
+            p.fillRect(QRect(PAD_X + from * cellW, y, (to - from) * cellW, 1), FOREGROUND);
+        }
+    }
     // The name of an ls under the mouse, underlined.
     if (hover.line >= top && hover.line < top + rows) {
         int y = PAD_Y + (hover.line - top) * cellH + ascent + 2;
@@ -385,6 +584,7 @@ void TerminalView::paintEvent(QPaintEvent *) {
     }
     paintScrollBar(p);
     paintStall(p);
+    paintEnded(p);
 }
 
 namespace {
@@ -480,6 +680,57 @@ void TerminalView::paintStall(QPainter &p) {
     p.restore();
 }
 
+void TerminalView::setEnded(const QString &title, const QString &note) {
+    if (title == endedTitle && note == endedNote) return;
+    endedTitle = title;
+    endedNote = note;
+    update();
+}
+
+void TerminalView::resetModes() {
+    QString reset = altScreen ? "\x1b[?1049l" : QString();
+    reset += "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b[?25h\x1b[0 q\x1b[0m";
+    feed(reset);
+}
+
+QRect TerminalView::endedRect() const {
+    if (endedTitle.isEmpty()) return {};
+    constexpr int h = 26;
+    return QRect(0, height() - h, width(), h);
+}
+
+void TerminalView::paintEnded(QPainter &p) {
+    QRect r = endedRect();
+    if (r.isEmpty()) return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    QColor fill = Theme::tip;
+    fill.setAlpha(242);
+    p.fillRect(r, fill);
+    QColor tone = Theme::failure;
+    QColor hairline = tone;
+    hairline.setAlphaF(0.7);
+    p.fillRect(QRect(r.left(), r.top(), r.width(), 1), hairline);
+    p.setPen(Qt::NoPen);
+    p.setBrush(tone);
+    p.drawEllipse(QPointF(r.left() + PAD_X + 6, r.center().y() + 0.5), 3.5, 3.5);
+    QFont f = QApplication::font();
+    f.setPixelSize(12);
+    QFontMetrics m(f);
+    p.setFont(f);
+    p.setPen(Theme::tipText);
+    int x = r.left() + PAD_X + 18;
+    QRect text(x, r.top() + 1, r.right() - x - 10, r.height() - 1);
+    p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter, m.elidedText(endedTitle, Qt::ElideRight, text.width()));
+    int at = m.horizontalAdvance(endedTitle) + 18;
+    if (!endedNote.isEmpty() && at < text.width()) {
+        QRect note = text.adjusted(at, 0, 0, 0);
+        p.setPen(Theme::faint);
+        p.drawText(note, Qt::AlignLeft | Qt::AlignVCenter, m.elidedText(endedNote, Qt::ElideRight, note.width()));
+    }
+    p.restore();
+}
+
 QRectF TerminalView::thumb() const {
     QRectF track = scrollTrack();
     double total = double(scrollback.size()) + rows;
@@ -518,6 +769,7 @@ void TerminalView::scrollTo(double y) {
 
 void TerminalView::resizeEvent(QResizeEvent *) {
     fit();
+    placeSearch();
 }
 
 void TerminalView::fit() {
@@ -555,11 +807,17 @@ bool TerminalView::zoomKey(QKeyEvent *e) {
 }
 
 void TerminalView::keyPressEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_Control || e->key() == Qt::Key_Meta) {
+        // Ctrl alone: the link under the mouse lights up; nothing goes to the shell.
+        hoverLink(mapFromGlobal(QCursor::pos()), e->modifiers());
+        return;
+    }
     if (zoomKey(e)) return;
     Qt::KeyboardModifiers m = e->modifiers();
 #ifdef Q_OS_MACOS
     if (m & Qt::ControlModifier) {
-        if (e->key() == Qt::Key_C) copy(true);
+        if (e->key() == Qt::Key_F) openSearch();
+        else if (e->key() == Qt::Key_C) copy(true);
         else if (e->key() == Qt::Key_V) paste(QApplication::clipboard()->text(QClipboard::Clipboard));
         else e->ignore();  // the app's shortcuts
         return;
@@ -568,6 +826,7 @@ void TerminalView::keyPressEvent(QKeyEvent *e) {
     bool ctrlShift = (m & Qt::ControlModifier) && (m & Qt::ShiftModifier);
     // Copy and paste as in the Linux terminals; Ctrl+C stays the interrupt.
     if (ctrlShift && e->key() == Qt::Key_C) { copy(true); return; }
+    if (ctrlShift && e->key() == Qt::Key_F) { openSearch(); return; }
     if ((ctrlShift && e->key() == Qt::Key_V) || ((m & Qt::ShiftModifier) && e->key() == Qt::Key_Insert)) {
         paste(QApplication::clipboard()->text(QClipboard::Clipboard));
         return;
@@ -580,6 +839,11 @@ void TerminalView::keyPressEvent(QKeyEvent *e) {
         return;
     }
 
+    if (ended()) {
+        // Nothing typed goes anywhere: Enter connects again.
+        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) emit reconnectRequested();
+        return;
+    }
     VTermModifier mod = modifiers(m);
     VTermKey key = VTERM_KEY_NONE;
     switch (e->key()) {
@@ -625,10 +889,72 @@ void TerminalView::keyPressEvent(QKeyEvent *e) {
     }
 }
 
+// ── Mouse for the programs that ask for it ──
+
+bool TerminalView::mouseForProgram(const QMouseEvent *e) const {
+    if (mouseMode == VTERM_PROP_MOUSE_NONE || (e->modifiers() & Qt::ShiftModifier)) return false;
+    return e->position().x() < width() - SCROLL_BAR || e->position().y() < scrollTop;
+}
+
+VTermPos TerminalView::cellUnder(const QPointF &p) const {
+    int row = std::clamp(int(std::floor((p.y() - PAD_Y) / cellH)), 0, rows - 1);
+    int col = std::clamp(int(std::floor((p.x() - PAD_X) / cellW)), 0, cols - 1);
+    return VTermPos{row, col};
+}
+
+QPoint TerminalView::pixelOf(int row, int col) const {
+    return QPoint(PAD_X + col * cellW + cellW / 2, PAD_Y + row * cellH + cellH / 2);
+}
+
+void TerminalView::toProgram(const std::function<void()> &make) {
+    // Mouse reports and the wheel's arrows are about this terminal's screen: never to the other parts of a synced tab.
+    toThisShell = true;
+    make();
+    toThisShell = false;
+}
+
+void TerminalView::programButton(QMouseEvent *e, bool pressed) {
+    int button = e->button() == Qt::LeftButton ? 1 : e->button() == Qt::MiddleButton ? 2 : e->button() == Qt::RightButton ? 3 : 0;
+    if (!button) return;
+    if (pressed) programHeld |= e->button();
+    else programHeld &= ~e->button();
+    VTermPos at = cellUnder(e->position());
+    VTermModifier mod = modifiers(e->modifiers());
+    scrolled = 0;
+    toProgram([&] {
+        // The position first: libvterm reports a button where the mouse last was.
+        vterm_mouse_move(vt, at.row, at.col, mod);
+        vterm_mouse_button(vt, button, pressed, mod);
+    });
+}
+
 // ── Mouse: scrolling back, selecting, the middle button pastes ──
 
 void TerminalView::wheelEvent(QWheelEvent *e) {
-    int steps = e->angleDelta().y() / 40;
+    // To the program: as buttons 4 and 5 if it asked for the mouse; as arrows on the alternate screen (less, man,
+    // vim), where there is no scrollback to go through. Shift keeps the wheel on the scrollback.
+    bool shift = e->modifiers() & Qt::ShiftModifier;
+    int delta = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
+    if (!shift && (mouseMode != VTERM_PROP_MOUSE_NONE || altScreen)) {
+        wheelRest += delta;
+        int notches = wheelRest / 120;
+        wheelRest -= notches * 120;
+        if (!notches) return;
+        bool up = notches > 0;
+        VTermPos at = cellUnder(e->position());
+        VTermModifier mod = modifiers(e->modifiers());
+        scrolled = 0;
+        toProgram([&] {
+            if (mouseMode != VTERM_PROP_MOUSE_NONE) {
+                vterm_mouse_move(vt, at.row, at.col, mod);
+                for (int i = 0; i < std::abs(notches); i++) vterm_mouse_button(vt, up ? 4 : 5, true, mod);
+            } else {
+                for (int i = 0; i < 3 * std::abs(notches); i++) vterm_keyboard_key(vt, up ? VTERM_KEY_UP : VTERM_KEY_DOWN, VTERM_MOD_NONE);
+            }
+        });
+        return;
+    }
+    int steps = delta / 40;
     scrolled = std::clamp(scrolled + steps, 0, int(scrollback.size()));
     update();
 }
@@ -640,6 +966,29 @@ TerminalView::Point TerminalView::pointAt(const QPoint &p) const {
 }
 
 void TerminalView::mousePressEvent(QMouseEvent *e) {
+    if (e->button() == Qt::LeftButton && endedRect().contains(e->pos())) {
+        emit reconnectRequested();
+        return;
+    }
+    pressedLink.clear();
+    if (e->button() == Qt::LeftButton && (e->modifiers() & Qt::ControlModifier)) {
+        LinkHit h = linkAt(pointAt(e->pos()));
+        QUrl url(h.url);
+        if (opens(url)) {
+            QDesktopServices::openUrl(url);
+            return;
+        }
+    }
+    // A plain click on a link opens it once the button is let go without dragging: a drag from it still selects.
+    if (e->button() == Qt::LeftButton && !(e->modifiers() & Qt::ShiftModifier) && mouseMode == VTERM_PROP_MOUSE_NONE
+        && e->pos().x() < width() - SCROLL_BAR) {
+        LinkHit h = linkAt(pointAt(e->pos()));
+        if (opens(QUrl(h.url))) pressedLink = h.url;
+    }
+    if (mouseForProgram(e)) {
+        programButton(e, true);
+        return;
+    }
     if (e->button() == Qt::MiddleButton) {
         paste(QApplication::clipboard()->text(QClipboard::Selection));
         return;
@@ -652,13 +1001,41 @@ void TerminalView::mousePressEvent(QMouseEvent *e) {
         scrollTo(e->pos().y());
         return;
     }
+    Point at = pointAt(e->pos());
+    // A third click soon after a double click on the same line: the whole line.
+    if (lastDouble.isValid() && lastDouble.elapsed() < QApplication::doubleClickInterval() && at.line == doubleLine) {
+        lastDouble.invalidate();
+        selStart = {at.line, 0};
+        selEnd = {at.line, cols};
+        copy(false);
+        update();
+        return;
+    }
     selecting = true;
-    selStart = selEnd = pointAt(e->pos());
+    selStart = selEnd = at;
     update();
 }
 
 void TerminalView::mouseMoveEvent(QMouseEvent *e) {
     if (dragging) { scrollTo(e->pos().y()); return; }
+    if (!e->buttons()) {
+        hoverLink(e->pos(), e->modifiers());
+        // Ready to open: the motion is not the program's. Only underlined: it still is.
+        if (linkReady) return;
+    }
+    if (programHeld || (!selecting && mouseForProgram(e))) {
+        // An arrow, as over any program's window: no text to select here without Shift.
+        if (QWidget::cursor().shape() != Qt::ArrowCursor) setCursor(Qt::ArrowCursor);
+        if (hover.line >= 0) {
+            hover = NameHit{};
+            update();
+        }
+        VTermPos at = cellUnder(e->position());
+        VTermModifier mod = modifiers(e->modifiers());
+        // libvterm sends it only if the program wants moves (or drags, with a button down), once per cell.
+        toProgram([&] { vterm_mouse_move(vt, at.row, at.col, mod); });
+        return;
+    }
     if (!(e->buttons() & Qt::LeftButton)) {
         // The names of an ls are underlined under the mouse, with a hand: a double click opens them.
         // On the scroll bar the hand too: it is clicked and dragged, not selected.
@@ -678,16 +1055,34 @@ void TerminalView::mouseMoveEvent(QMouseEvent *e) {
 }
 
 void TerminalView::mouseReleaseEvent(QMouseEvent *e) {
+    if (programHeld & e->button()) {
+        programButton(e, false);
+        return;
+    }
     if (dragging) { dragging = false; update(); return; }
     if (e->button() != Qt::LeftButton || !selecting) return;
     selecting = false;
     selEnd = pointAt(e->pos());
+    if (!pressedLink.isEmpty()) {
+        QString url;
+        url.swap(pressedLink);
+        if (selStart == selEnd && linkAt(selEnd).url == url) {
+            QDesktopServices::openUrl(QUrl(url));
+            update();
+            return;
+        }
+    }
     // Selected text becomes the primary selection, as in every Linux terminal.
     if (!(selStart == selEnd)) copy(false);
     update();
 }
 
 void TerminalView::mouseDoubleClickEvent(QMouseEvent *e) {
+    // The second press of a double click: the program counts the clicks itself.
+    if (mouseForProgram(e)) {
+        programButton(e, true);
+        return;
+    }
     Point p = pointAt(e->pos());
     if (typesCommands && e->button() == Qt::LeftButton) {
         NameHit h = nameAt(p);
@@ -702,6 +1097,8 @@ void TerminalView::mouseDoubleClickEvent(QMouseEvent *e) {
             return;
         }
     }
+    lastDouble.start();
+    doubleLine = p.line;
     // A word: the run of non-blank characters under the mouse.
     auto blank = [&](int col) {
         VTermScreenCell c = cellAt(p.line, col);
@@ -920,6 +1317,10 @@ void TerminalView::currentFolder(std::function<void(const QString &)> then) {
 }
 
 void TerminalView::contextMenuEvent(QContextMenuEvent *e) {
+    // The right button went to the program that asked for the mouse; Shift+right click still opens the menu.
+    if (e->reason() == QContextMenuEvent::Mouse && mouseMode != VTERM_PROP_MOUSE_NONE && !(e->modifiers() & Qt::ShiftModifier)
+        && (e->pos().x() < width() - SCROLL_BAR || e->pos().y() < scrollTop))
+        return;
     menuHit = nameAt(pointAt(e->pos()));
     if (menuHit.line >= 0 && !shellReady(menuHit.line)) menuHit = NameHit{};
     emit menuRequested(e->globalPos());
@@ -942,6 +1343,7 @@ void TerminalView::dropEvent(QDropEvent *e) {
 void TerminalView::setScrollTop(int px) {
     if (scrollTop == px) return;
     scrollTop = px;
+    placeSearch();
     update();
 }
 
@@ -950,4 +1352,318 @@ void TerminalView::setGhost(bool on) {
     ghost = on;
     setAttribute(Qt::WA_OpaquePaintEvent, !on);
     update();
+}
+
+// ── Search ──
+
+namespace {
+/** Enter, Shift+Enter, the arrows and Esc in the search field. */
+class SearchKeys : public QObject {
+public:
+    SearchKeys(QObject *parent, std::function<void(int)> step, std::function<void()> close)
+        : QObject(parent), step(std::move(step)), close(std::move(close)) {}
+
+protected:
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() != QEvent::KeyPress) return false;
+        auto *k = static_cast<QKeyEvent *>(e);
+        bool shift = k->modifiers() & Qt::ShiftModifier;
+        switch (k->key()) {
+            case Qt::Key_Return: case Qt::Key_Enter: step(shift ? -1 : 1); return true;
+            case Qt::Key_F3: step(shift ? -1 : 1); return true;
+            case Qt::Key_Up: step(1); return true;
+            case Qt::Key_Down: step(-1); return true;
+            case Qt::Key_Escape: close(); return true;
+            default: return false;
+        }
+    }
+
+private:
+    std::function<void(int)> step;
+    std::function<void()> close;
+};
+}  // namespace
+
+bool TerminalView::searching() const {
+    return searchBox && searchBox->isVisible();
+}
+
+void TerminalView::openSearch() {
+    if (!searchBox) {
+        searchBox = new QWidget(this);
+        searchBox->setObjectName("termSearch");
+        searchBox->setAttribute(Qt::WA_StyledBackground);
+        Theme::style(searchBox, "#termSearch { background: @headPanel; border: 1px solid @edge; border-radius: 6px; }"
+                                "QLineEdit { background: @control; color: @text; border: 1px solid @edge; border-radius: 4px; padding: 2px 6px; }"
+                                "QLineEdit:focus { border-color: #3fbf8a; }"
+                                "QLabel { color: @faint; background: transparent; }"
+                                "QToolButton { color: @faint; background: transparent; border: 1px solid transparent; border-radius: 4px;"
+                                " min-width: 22px; min-height: 22px; padding: 0; }"
+                                "QToolButton:hover { background: @hover; color: @topText; }"
+                                "QToolButton:checked { color: @topText; background: rgba(63, 191, 138, 0.22); border-color: #3fbf8a; }");
+        auto *row = new QHBoxLayout(searchBox);
+        row->setContentsMargins(6, 4, 4, 4);
+        row->setSpacing(3);
+        searchField = new QLineEdit;
+        searchField->setPlaceholderText(T("terminal.search.placeholder"));
+        searchField->setClearButtonEnabled(false);
+        row->addWidget(searchField, 1);
+        searchCount = new QLabel;
+        searchCount->setMinimumWidth(52);
+        searchCount->setAlignment(Qt::AlignCenter);
+        row->addWidget(searchCount);
+        auto button = [&](const QString &text, const QString &icon, const QString &tip, bool checkable) {
+            auto *b = new QToolButton;
+            if (icon.isEmpty()) b->setText(text);
+            else b->setIcon(Icons::icon(icon, 13, Theme::faint));
+            b->setToolTip(tip);
+            b->setCheckable(checkable);
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setCursor(Qt::PointingHandCursor);
+            row->addWidget(b);
+            return b;
+        };
+        matchCase = button("Aa", {}, T("terminal.search.case"), true);
+        useRegex = button(".*", {}, T("terminal.search.regex"), true);
+        QToolButton *up = button({}, "up", T("terminal.search.previous"), false);
+        QToolButton *down = button({}, "down", T("terminal.search.next"), false);
+        QToolButton *close = button({}, "close", T("terminal.search.close"), false);
+        connect(searchField, &QLineEdit::textChanged, this, [this] { search(false); });
+        connect(matchCase, &QToolButton::toggled, this, [this] { search(false); });
+        connect(useRegex, &QToolButton::toggled, this, [this] { search(false); });
+        connect(up, &QToolButton::clicked, this, [this] { step(1); });
+        connect(down, &QToolButton::clicked, this, [this] { step(-1); });
+        connect(close, &QToolButton::clicked, this, [this] { closeSearch(); });
+        searchField->installEventFilter(new SearchKeys(searchField, [this](int by) { step(by); }, [this] { closeSearch(); }));
+        // New output: the matches again, a moment after it stops pouring in.
+        searchAgain = new QTimer(this);
+        searchAgain->setSingleShot(true);
+        searchAgain->setInterval(150);
+        connect(searchAgain, &QTimer::timeout, this, [this] {
+            if (searching()) search(true);
+        });
+    }
+    // A selection on one line is what to look for.
+    if (hasSelection() && selStart.line == selEnd.line) {
+        QString picked = textBetween(selStart, selEnd).trimmed();
+        if (!picked.isEmpty()) {
+            if (useRegex->isChecked()) picked = QRegularExpression::escape(picked);
+            searchField->setText(picked);
+        }
+    }
+    bool wasOpen = searching();
+    searchBox->show();
+    searchBox->raise();
+    placeSearch();
+    searchField->setFocus();
+    searchField->selectAll();
+    if (!wasOpen) search(false);
+}
+
+void TerminalView::toggleSearch() {
+    if (searching()) closeSearch();
+    else openSearch();
+}
+
+void TerminalView::closeSearch() {
+    if (!searchBox) return;
+    searchBox->hide();
+    matches.clear();
+    current = -1;
+    scrolled = 0;
+    setFocus();
+    update();
+}
+
+void TerminalView::placeSearch() {
+    if (!searchBox) return;
+    int w = std::min(400, width() - SCROLL_BAR - 16);
+    int h = searchBox->sizeHint().height();
+    // At the top right, under anything laid over the top of the terminal: the prompt at the foot stays in sight.
+    searchBox->setGeometry(width() - SCROLL_BAR - 8 - w, scrollTop + 6, w, h);
+}
+
+void TerminalView::search(bool keep) {
+    qint64 oldAt = current >= 0 ? matches[size_t(current)].line + dropped : -1;
+    int oldFrom = current >= 0 ? matches[size_t(current)].from : 0;
+    matches.clear();
+    current = -1;
+    QString what = searchField->text();
+    bool exact = matchCase->isChecked();
+    QRegularExpression re;
+    bool valid = true;
+    if (useRegex->isChecked() && !what.isEmpty()) {
+        re = QRegularExpression(what, exact ? QRegularExpression::NoPatternOption : QRegularExpression::CaseInsensitiveOption);
+        valid = re.isValid();
+    }
+    if (!what.isEmpty() && valid) {
+        int total = int(scrollback.size()) + rows;
+        std::vector<int> colOf;  // the column of each character of the line, and the end
+        for (int line = 0; line < total; line++) {
+            QString text = lineColumns(line, colOf);
+            auto add = [&](qsizetype from, qsizetype length) {
+                int end = from + length < qsizetype(colOf.size()) ? colOf[size_t(from + length)] : cols;
+                // The last character's cell, wide or not, is in the match.
+                if (end <= colOf[size_t(from)]) end = colOf[size_t(from)] + 1;
+                matches.push_back({line, colOf[size_t(from)], end});
+            };
+            if (useRegex->isChecked()) {
+                auto it = re.globalMatch(text);
+                while (it.hasNext()) {
+                    auto m = it.next();
+                    if (m.capturedLength() > 0) add(m.capturedStart(), m.capturedLength());
+                }
+            } else {
+                Qt::CaseSensitivity cs = exact ? Qt::CaseSensitive : Qt::CaseInsensitive;
+                for (qsizetype at = text.indexOf(what, 0, cs); at >= 0; at = text.indexOf(what, at + what.size(), cs)) add(at, what.size());
+            }
+        }
+    }
+    if (!matches.empty()) {
+        if (keep && oldAt >= 0) {
+            // The same match, if it is still there; otherwise the first one after where it was.
+            current = int(matches.size()) - 1;
+            for (size_t i = 0; i < matches.size(); i++) {
+                qint64 at = matches[i].line + dropped;
+                if (at > oldAt || (at == oldAt && matches[i].from >= oldFrom)) {
+                    current = int(i);
+                    break;
+                }
+            }
+        } else {
+            // The last one at or above the bottom of the view: the newest the user can see, or the newest above it.
+            int bottom = firstShownLine() + rows;
+            current = 0;
+            for (size_t i = 0; i < matches.size(); i++)
+                if (matches[i].line < bottom) current = int(i);
+        }
+    }
+    if (what.isEmpty()) searchCount->setText(QString());
+    else if (!valid) searchCount->setText(T("terminal.search.invalid"));
+    else if (matches.empty()) searchCount->setText(T("terminal.search.none"));
+    else searchCount->setText(QString("%1/%2").arg(current + 1).arg(matches.size()));
+    if (!keep) showCurrent();
+    update();
+}
+
+void TerminalView::step(int by) {
+    if (matches.empty()) return;
+    int n = int(matches.size());
+    // Up is older: towards the start of the list.
+    current = ((current - by) % n + n) % n;
+    searchCount->setText(QString("%1/%2").arg(current + 1).arg(n));
+    showCurrent();
+    update();
+}
+
+void TerminalView::showCurrent() {
+    if (current < 0) return;
+    int line = matches[size_t(current)].line, sb = int(scrollback.size());
+    int first = firstShownLine();
+    if (line >= first && line < first + rows) return;
+    // In the middle of the view, if there is room.
+    scrolled = std::clamp(sb - (line - rows / 2), 0, sb);
+}
+
+QString TerminalView::lineColumns(int line, std::vector<int> &colOf) const {
+    QString text;
+    colOf.clear();
+    for (int col = 0; col < cols;) {
+        VTermScreenCell c = cellAt(line, col);
+        int w = std::max(1, int(c.width));
+        if (c.chars[0] == 0) {
+            text += QLatin1Char(' ');
+            colOf.push_back(col);
+        } else {
+            for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && c.chars[i]; i++) {
+                QString one = QString::fromUcs4(reinterpret_cast<const char32_t *>(&c.chars[i]), 1);
+                text += one;
+                for (int k = 0; k < one.size(); k++) colOf.push_back(col);
+            }
+        }
+        col += w;
+    }
+    colOf.push_back(cols);
+    return text;
+}
+
+int TerminalView::matchAt(int line, int col) const {
+    auto it = std::lower_bound(matches.begin(), matches.end(), line, [](const Match &m, int l) { return m.line < l; });
+    for (; it != matches.end() && it->line == line; ++it)
+        if (col >= it->from && col < it->to) return int(it - matches.begin()) == current ? 2 : 1;
+    return 0;
+}
+
+// ── Links ──
+
+bool TerminalView::opens(const QUrl &url) {
+    QString scheme = url.scheme().toLower();
+    return url.isValid() && !url.host().isEmpty() && (scheme == "http" || scheme == "https" || scheme == "ftp");
+}
+
+TerminalView::LinkHit TerminalView::linkAt(Point p) const {
+    // A link a program marked: the newest one there, if its text is still the one it was written on.
+    for (auto it = links.rbegin(); it != links.rend(); ++it) {
+        Point from{int(it->fromLine - dropped), it->fromCol}, to{int(it->toLine - dropped), it->toCol};
+        if (from.line < 0 || p < from || !(p < to)) continue;
+        if (textBetween(from, to) != it->text) continue;
+        return {from, to, it->url};
+    }
+    // An address written in the text, on this line.
+    static const QRegularExpression address(R"((?:https?|ftp)://[^\s<>"'`]+)", QRegularExpression::CaseInsensitiveOption);
+    if (p.line < 0 || p.line >= int(scrollback.size()) + rows) return {};
+    std::vector<int> colOf;
+    QString text = lineColumns(p.line, colOf);
+    for (auto it = address.globalMatch(text); it.hasNext();) {
+        auto m = it.next();
+        QString url = m.captured();
+        // Not the punctuation after it, nor a bracket it sits in: "(see https://x.org/a)." is https://x.org/a.
+        while (!url.isEmpty() && QString(".,;:!?'\"").contains(url.back())) url.chop(1);
+        while (url.endsWith(')') && url.count('(') < url.count(')')) url.chop(1);
+        while (url.endsWith(']') && url.count('[') < url.count(']')) url.chop(1);
+        qsizetype start = m.capturedStart(), end = start + url.size();
+        int from = colOf[size_t(start)], to = colOf[size_t(end)];
+        if (to <= from) to = from + 1;
+        if (p.col >= from && p.col < to) return {{p.line, from}, {p.line, to}, url};
+    }
+    return {};
+}
+
+void TerminalView::hoverLink(const QPoint &pos, Qt::KeyboardModifiers m) {
+    // Under the mouse, a link is underlined at once; with Ctrl held it is ready to open (Ctrl+click), and the hand says so.
+    LinkHit h;
+    if (rect().contains(pos) && pos.x() < width() - SCROLL_BAR) {
+        h = linkAt(pointAt(pos));
+        if (!opens(QUrl(h.url))) h = LinkHit{};
+    }
+    // A click opens it, as in a browser; over a program that takes the mouse (htop, tmux) the click is the
+    // program's, and Ctrl+click opens. With Shift, the mouse selects.
+    bool plain = mouseMode == VTERM_PROP_MOUSE_NONE;
+    bool ready = !h.url.isEmpty() && !(m & Qt::ShiftModifier) && (plain || (m & Qt::ControlModifier));
+    if (h.url == linkHover.url && h.from == linkHover.from && ready == linkReady) return;
+    bool moved = h.url != linkHover.url || h.from != linkHover.from;
+    linkHover = h;
+    linkReady = ready;
+    setCursor(ready ? Qt::PointingHandCursor : mouseMode != VTERM_PROP_MOUSE_NONE ? Qt::ArrowCursor : Qt::IBeamCursor);
+    if (h.url.isEmpty()) QToolTip::hideText();
+    else if (moved) {
+        // The address itself (what a program shows as the link's text may say something else), and how to open it.
+#ifdef Q_OS_MACOS
+        QString how = plain ? T("terminal.link.click") : T("terminal.link.openMac");
+#else
+        QString how = plain ? T("terminal.link.click") : T("terminal.link.open");
+#endif
+        QToolTip::showText(mapToGlobal(pos), h.url + "\n" + how, this);
+    }
+    update();
+}
+
+void TerminalView::keyReleaseEvent(QKeyEvent *e) {
+    if (e->key() == Qt::Key_Control || e->key() == Qt::Key_Meta) hoverLink(mapFromGlobal(QCursor::pos()), e->modifiers());
+    QWidget::keyReleaseEvent(e);
+}
+
+void TerminalView::leaveEvent(QEvent *e) {
+    hoverLink(QPoint(-1, -1), Qt::NoModifier);
+    QWidget::leaveEvent(e);
 }

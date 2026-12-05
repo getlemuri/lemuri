@@ -3,8 +3,10 @@
 for the hosts and the sessions, without touching any server or the user's data.
 
 - hosts: two hosts, alpha (h1) and beta (h2);
-- session.open: a session that reports CONNECTED at once; what is typed comes back as output, and "exit" ends it;
+- session.open: a session that reports CONNECTED at once; what is typed comes back as output, "exit" ends it, and
+  "drop" loses its connection (ERROR, as when the network goes);
 - session.close: ends it (CLOSED);
+- tunnel.start / tunnel.stop: the tunnel's list with it on or off; "bad" is refused;
 - fake.log: what was asked so far (op, session, data), for the test to check;
 - anything else: answered with null.
 """
@@ -21,11 +23,11 @@ def send(m):
     sys.stdout.flush()
 
 
-def state(sid, s):
-    if sessions.get(sid) == "CLOSED":
+def state(sid, s, message=""):
+    if sessions.get(sid) in ("CLOSED", "ERROR"):
         return
     sessions[sid] = s
-    send({"event": "state", "session": sid, "state": s, "message": ""})
+    send({"event": "state", "session": sid, "state": s, "message": message})
 
 
 HOSTS = [
@@ -61,8 +63,22 @@ for line in sys.stdin:
             send({"event": "data", "session": sid, "data": r["data"]})
             if "exit" in r["data"]:
                 state(sid, "CLOSED")
+            elif "drop" in r["data"]:
+                state(sid, "ERROR", "Socket error: disconnected")
     elif op == "session.close":
         state(r["session"], "CLOSED")
+    elif op in ("tunnel.start", "tunnel.stop"):
+        if r["tunnel"] == "bad":
+            send({"id": rid, "error": "Port 8006 is already taken on this computer"})
+            continue
+        on = op == "tunnel.start"
+        ok = [{"key": r["tunnel"], "kind": "local", "port": 8006, "command": "-L 8006:localhost:8006",
+               "state": "on" if on else "off", "connections": 0}]
+        # The reply first, then the event of a connection through it, as the backend does.
+        send({"id": rid, "ok": ok})
+        if on:
+            send({"event": "tunnels", "session": r["session"], "tunnels": [dict(ok[0], connections=2)]})
+        continue
     elif op == "fake.log":
         ok = log[:-1]
     if rid is not None:

@@ -823,7 +823,9 @@ public:
     }
 
     void refresh() {
-        bool connecting = s->state == Session::State::Connecting, failed = s->state == Session::State::Error && !uncovered;
+        // Only before it ever connected: a connection lost later is said in the terminal, which keeps what it showed.
+        bool first = !s->everConnected;
+        bool connecting = first && s->state == Session::State::Connecting, failed = first && s->state == Session::State::Error && !uncovered;
         setVisible(connecting || failed);
         const Host *h = model->host(s->hostId);
         QString name = h ? h->name : QString();
@@ -948,7 +950,8 @@ public:
         setAttribute(Qt::WA_StyledBackground);
         setObjectName("slot");
         QString bg = ghost ? "transparent" : "@terminalBg";
-        Theme::style(this, synced ? "#slot { background: " + bg + "; border: 2px solid @syncedBorder; }" : "#slot { background: " + bg + "; }");
+        Theme::style(this, "#slot { background: " + bg + "; border-radius: " + QString::number(CORNER) + "px;" +
+                               (synced ? " border: 2px solid @syncedBorder; }" : " }"));
         int pad = synced ? 4 : 0;
         auto *l = new QVBoxLayout(this);
         l->setContentsMargins(pad, pad, pad, pad);
@@ -993,8 +996,15 @@ public:
         if (on) frame->raise();
     }
 
+    /** How round the corners of a terminal are, in px: barely. */
+    static constexpr int CORNER = 7;
+
 protected:
     void resizeEvent(QResizeEvent *) override {
+        // Slightly round corners: what is inside (band, terminal, drawer) is cut to them.
+        QPainterPath round;
+        round.addRoundedRect(QRectF(rect()), CORNER, CORNER);
+        setMask(QRegion(round.toFillPolygon().toPolygon()));
         // Over the terminal only: the band stays usable while it connects.
         QRect in = inside();
         if (drawer) {
@@ -1169,7 +1179,9 @@ void ConsoleView::refreshStrip() {
         TabStrip::State st = s->state == State::Connected ? TabStrip::State::Connected : s->state == State::Error ? TabStrip::State::Error
                            : s->state == State::Closed ? TabStrip::State::Closed : TabStrip::State::Connecting;
         QString stateText = Ui::sessionStateText(s->state);
-        items.append({s->title, s->title + "\n" + (h ? h->destination() : QString()) + " · " + stateText, st});
+        bool attention = false;
+        for (Session *p : s->panes()) attention = attention || p->attention;
+        items.append({s->title, s->title + "\n" + (h ? h->destination() : QString()) + " · " + stateText, st, attention});
         if (s == active) current = i;
     }
     strip->setTabs(items, current);
@@ -1205,6 +1217,10 @@ void ConsoleView::rebuild() {
         strip->show();
     } else {
         Session *tab = active->tab();
+        // In sight now (the ghost window too, which chooses its own tab): what it rang for is seen.
+        QTimer::singleShot(0, model, [m = model, tab] {
+            if (m->sessions().contains(tab)) m->seen(tab);
+        });
         body = tab->layout() ? draw(tab->layout(), tab) : slot(tab, false);
         strip->show();
         for (Session *p : tab->panes()) p->view->setGhost(ghost);
@@ -1230,7 +1246,7 @@ QWidget *ConsoleView::draw(Pane *p, Session *tab) {
     auto *split = new QSplitter(p->sideBySide() ? Qt::Horizontal : Qt::Vertical);
     split->setHandleWidth(2);
     split->setChildrenCollapsible(false);
-    Theme::style(split, QString(ghost ? "QSplitter { background: transparent; }" : "QSplitter { background: @terminalBg; }") + " QSplitter::handle { background: @border; }"
+    Theme::style(split, QString("QSplitter { background: transparent; }") + " QSplitter::handle { background: @border; }"
                          "QSplitter::handle:hover { background: @checkEdge; }");
     split->addWidget(draw(p->first(), tab));
     split->addWidget(draw(p->second(), tab));

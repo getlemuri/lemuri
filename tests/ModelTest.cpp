@@ -120,15 +120,132 @@ private slots:
         model->openSplit({"h1", "h2", "h1", "h2", "nope", "h2", "h1"});
         QList<Session *> tabs = model->tabs();
         QCOMPARE(tabs.size(), 2);
-        QCOMPARE(shape(tabs[0]->layout()), QString("((h1/h1)|(h2/h2))"));
+        QCOMPARE(shape(tabs[0]->layout()), QString("((h1|h2)/(h1|h2))"));
         QCOMPARE(shape(tabs[1]->layout()), QString("(h2|h1)"));
         QCOMPARE(model->position().key, QString("h1"));
-        // Three: the first on the left, the others one above the other on the right.
+        // Three: two side by side above, the third across the bottom.
         model->openSplit({"h2", "h1", "h2"});
-        QCOMPARE(shape(model->tabs().last()->layout()), QString("(h2|(h1/h2))"));
+        QCOMPARE(shape(model->tabs().last()->layout()), QString("((h2|h1)/h2)"));
         // One alone: a tab without splits.
         model->openSplit({"h1"});
         QVERIFY(!model->tabs().last()->layout());
+    }
+
+    void aSplitOfSeveralPartsMakesAGridTwoToALine() {
+        Session *a = model->openSession("h1");
+        // One: a plain split.
+        model->splitGrid(a, true, "h2", 1);
+        QCOMPARE(shape(a->layout()), QString("(h1|h2)"));
+        // Four to the right of h1, in its half: rows of two, three rows as tall as each other, in order.
+        model->splitGrid(a, true, "h2", 4);
+        Pane *left = a->layout()->first();
+        QCOMPARE(shape(left), QString("((h1|h2)/((h2|h2)/h2))"));
+        QCOMPARE(left->divider, 1.0 / 3);
+        QCOMPARE(left->second()->divider, 0.5);
+        QList<Session *> cells = left->sessions();
+        QCOMPARE(cells.first(), a);
+        for (int i = 2; i < cells.size(); i++) QVERIFY(cells[i]->id.toInt() > cells[i - 1]->id.toInt());
+        // Down: columns of two from top to bottom.
+        Session *b = model->openSession("h1");
+        model->splitGrid(b, false, {}, 2);
+        QCOMPARE(shape(b->layout()), QString("((h1/h1)|h1)"));
+        // At most MAX_SPLIT.
+        Session *c = model->openSession("h2");
+        model->splitGrid(c, true, "h1", 9);
+        QCOMPARE(c->panes().size(), 1 + Model::MAX_SPLIT);
+    }
+
+    void openHereTakesThePlaceOfThePart() {
+        Session *a = model->openSession("h1");
+        Session *b = model->split(a, true, "h1");
+        QCOMPARE(shape(a->layout()), QString("(h1|h1)"));
+        int tabs = model->tabs().size();
+        // The second part becomes h2, in the same place; the first stays.
+        Session *c = model->replace(b, "h2");
+        QVERIFY(c && c != b);
+        QVERIFY(!model->sessions().contains(b));
+        QCOMPARE(shape(a->layout()), QString("(h1|h2)"));
+        QCOMPARE(model->tabs().size(), tabs);
+        // A tab of its own: a new tab to h2 where it was, the old one closed.
+        Session *d = model->openSession("h1");
+        int at = model->tabs().indexOf(d);
+        Session *e = model->replace(d, "h2");
+        QVERIFY(!model->sessions().contains(d));
+        QCOMPARE(model->tabs().indexOf(e), at);
+        QCOMPARE(e->hostId, QString("h2"));
+        // With the counter at 3: a grid of three h1 in its place, two on top and one below.
+        Session *f = model->replace(e, "h1");
+        model->splitGrid(f, true, "h1", 2);
+        QCOMPARE(shape(f->layout()), QString("((h1|h1)/h1)"));
+    }
+
+    void aLostConnectionComesBackInTheSameTerminal() {
+        Session *a = model->openSession("h1");
+        Session *b = model->split(a, true, "h2");
+        QTRY_VERIFY(connected(a) && connected(b));
+        TerminalView *view = b->view;
+        // Laid out, as in the console: wide enough for the lines.
+        view->resize(800, 400);
+        view->show();
+        // The fake shell echoes what it gets: a new line after it, so that what follows does not write over it.
+        type(b, "history line\r\n");
+        QTRY_VERIFY(view->whereIs("history line").x() >= 0);
+        QString before = b->backend;
+        // The network goes: the terminal stays, with its text and a note at its foot; nothing typed goes anywhere.
+        type(b, "drop\r\n");
+        QTRY_COMPARE(b->state, Session::State::Error);
+        QVERIFY(view->ended());
+        QCOMPARE(b->view, view);
+        QCOMPARE(a->panes(), (QList<Session *>{a, b}));
+        // Enter: connected again, the same terminal in the same place, what it showed still there.
+        QSignalSpy asked(view, &TerminalView::reconnectRequested);
+        QTest::keyClick(view, Qt::Key_Return);
+        QCOMPARE(asked.size(), 1);
+        QTRY_VERIFY(connected(b));
+        QVERIFY(b->backend != before);
+        QVERIFY(!view->ended());
+        QCOMPARE(b->view, view);
+        QCOMPARE(a->panes(), (QList<Session *>{a, b}));
+        QVERIFY(view->whereIs("history line").x() >= 0);
+        QVERIFY(view->whereIs("drop").x() >= 0);
+        type(b, "after\r");
+        QTRY_VERIFY(view->whereIs("after").x() >= 0);
+    }
+
+    void tunnelsAreStartedStoppedAndFollowed() {
+        Session *a = model->openSession("h1");
+        QTRY_VERIFY(connected(a));
+        QSignalSpy changed(model, &Model::tunnelsChanged);
+        model->setTunnel(a, "web", true);
+        // The reply, then the event with the connections counted.
+        QTRY_COMPARE(a->tunnels.size(), 1);
+        QTRY_COMPARE(a->tunnels[0].toObject()["connections"].toInt(), 2);
+        QCOMPARE(a->tunnels[0].toObject()["state"].toString(), QString("on"));
+        QVERIFY(changed.size() >= 2);
+        model->setTunnel(a, "web", false);
+        QTRY_COMPARE(a->tunnels[0].toObject()["state"].toString(), QString("off"));
+        QString why;
+        model->setTunnel(a, "bad", true, [&](const QString &e) { why = e; });
+        QTRY_VERIFY(why.contains("already taken"));
+    }
+
+    void aBellOutOfSightMarksItsTabUntilItIsSeen() {
+        Session *a = model->openSession("h1");
+        Session *b = model->openSession("h2");
+        QTRY_VERIFY(connected(a) && connected(b));
+        QSignalSpy called(model, &Model::attention);
+        // Neither terminal is on screen in this test: both are out of sight.
+        emit a->view->bell();
+        QVERIFY(a->attention);
+        QCOMPARE(called.size(), 1);
+        emit a->view->bell();
+        QCOMPARE(called.size(), 1);  // once until it is seen
+        emit a->view->notified("make", "done");
+        QCOMPARE(called.size(), 2);
+        QCOMPARE(called[1][2].toString(), QString("done"));
+        model->showSession(a);
+        QVERIFY(!a->attention);
+        QVERIFY(!b->attention);
     }
 
     void exitInAPartLeavesALocalShellInItsPlace() {
