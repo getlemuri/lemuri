@@ -142,4 +142,6 @@ The tags of the releases are signed by the keys in `.github/release-signers`; th
 | Package updates (signature check, installation) | `backend/updates/Updates.cpp`, `packaging/linux/lemuri-install`, `.github/workflows/release.yml` |
 | The local shell | `backend/sessions/terminals/LocalShell.cpp` |
 | Commands typed into the terminal, what a paste may contain | `src/terminal/TerminalView.cpp` |
+| What a server's programs may do past the screen: the clipboard (OSC 52), notifications, links that open | `src/terminal/TerminalOsc.cpp`, `src/terminal/TerminalLinks.cpp` |
+| Tunnels (`-L`, `-R`, SOCKS): what listens on this computer, connections handed by port | `backend/ssh/Tunnel.cpp` |
 | Single running copy | `src/app/launch/Instance.cpp` |

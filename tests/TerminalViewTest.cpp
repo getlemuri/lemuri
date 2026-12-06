@@ -544,6 +544,12 @@ private slots:
     void aProgramPutsTextInTheClipboard() {
         std::unique_ptr<TerminalView> t(with({"tmux"}));
         QApplication::clipboard()->setText("before");
+        // Out of sight (not shown): nothing changes.
+        t->write("\x1b]52;c;" + QString::fromLatin1(QByteArray("from a hidden tab").toBase64()) + "\a");
+        QCOMPARE(QApplication::clipboard()->text(), QString("before"));
+        t->show();
+        t->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(t.get()));
         // OSC 52 "c;base64", as tmux and neovim send it, ended by BEL or ST.
         t->write("\x1b]52;c;" + QString::fromLatin1(QByteArray("copied from the server").toBase64()) + "\a");
         QCOMPARE(QApplication::clipboard()->text(), QString("copied from the server"));
@@ -554,6 +560,11 @@ private slots:
         t->write("\x1b]52;c;?\a\x1b]52;c;not*base64!\a");
         QVERIFY(sent.isEmpty());
         QCOMPARE(QApplication::clipboard()->text(), QString("caffè"));
+        // Turned off in the settings: nothing either.
+        TerminalView::setProgramsCopy(false);
+        t->write("\x1b]52;c;" + QString::fromLatin1(QByteArray("off").toBase64()) + "\a");
+        QCOMPARE(QApplication::clipboard()->text(), QString("caffè"));
+        TerminalView::setProgramsCopy(true);
     }
 
     void programsAskForNotificationsAndRingTheBell() {

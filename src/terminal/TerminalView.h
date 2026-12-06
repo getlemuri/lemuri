@@ -43,6 +43,8 @@ public:
     static constexpr int DEFAULT_PX = 13;
     /** How many lines each terminal keeps above its screen (a setting): every terminal, the oldest lines over it dropped. */
     static void setScrollback(int lines);
+    /** Whether a program on the server may put text in the clipboard (OSC 52), from the terminal in use only. */
+    static void setProgramsCopy(bool on);
     static constexpr int DEFAULT_SCROLLBACK = 10000, MIN_SCROLLBACK = 1000, MAX_SCROLLBACK = 100000;
     /** Whether the line being typed on is lit, as in a code editor (a setting, on unless turned off): every terminal. */
     static void setCurrentLine(bool on);

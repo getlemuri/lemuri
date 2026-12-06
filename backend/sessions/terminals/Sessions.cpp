@@ -362,6 +362,12 @@ QJsonObject Sessions::open(const QJsonObject &m) {
                 }
             });
     };
-    t->launch(threads, Params::integer(m, "cols", 80), Params::integer(m, "rows", 24));
+    // Launched once the reply has gone: a local shell is connected and prints its prompt at once, and an event of a
+    // session the frontend does not know yet (its id comes in the reply) would be dropped, the terminal left on
+    // "connecting" and without its prompt.
+    int cols = Params::integer(m, "cols", 80), rows = Params::integer(m, "rows", 24);
+    loop.post([this, sid, t, cols, rows] {
+        if (live.value(sid) == t) t->launch(threads, cols, rows);
+    });
     return {{"session", sid}, {"title", title}, {"host", hostId}};
 }

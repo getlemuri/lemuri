@@ -32,12 +32,13 @@ What changes for users, version by version. The format follows [Keep a Changelog
   alternate screen, the mouse) is turned off first.
 
 - What a program on the server copies reaches this computer's clipboard (OSC 52: tmux with `set-clipboard on`, vim
-  and neovim with an OSC 52 clipboard), with a short "Copied" by the cursor. A program can write the clipboard,
-  never read it.
+  and neovim with an OSC 52 clipboard), with a short "Copied" by the cursor. Only from the terminal in use, never
+  from a tab out of sight or a window behind others; it can be turned off in Settings › Appearance. A program can
+  write the clipboard, never read it.
 - The bell of a terminal out of sight (another tab, the window behind others) puts an amber dot on its tab until it
   is looked at, and the window asks for attention in the task bar. A bell in the terminal being used does nothing.
 - Notifications that programs ask for (OSC 9, OSC 777, as in `printf '\e]9;Backup done\a'`) are shown by the system
-  when their terminal is out of sight.
+  when their terminal is out of sight, one every five seconds per terminal at most.
 - Terminal menu › Open here: the local shell, this host or any other in place of the terminal clicked, in the same
   place of the split (that terminal is closed). A number beside each, changed with − and +, opens up to four of it
   at once, as a grid two to a row from left to right.
@@ -52,6 +53,16 @@ What changes for users, version by version. The format follows [Keep a Changelog
   fraction of the memory it took.
 
 ### Fixed
+- Closing a local shell hangs up the program in front of it too (a server started from it), as closing a terminal
+  window does; one that ignores the hang-up no longer keeps Lemuri's backend from quitting.
+- A local shell could stay on "connecting", without its prompt: it started before the backend's reply had given its
+  id to the app, and what it said first was dropped. It now starts once the reply has gone.
+- Two remote tunnels (-R) of one terminal: a connection to one port could be carried to the other tunnel's
+  destination, since libssh hands over the next forwarded connection whatever its port. Each now reaches its own.
+- A tunnel carries at most 64 connections at once (a browser on the SOCKS port opens many): past them a new one is
+  refused, and the shell on the same connection stays quick.
+- A SOCKS tunnel listens on this computer only; a local tunnel on another address is said, in the tunnels window, to
+  be open to everyone on the network.
 - Struck-out text (git, neovim, Markdown) is drawn struck out instead of plain.
 
 ## [0.2.1] - 2026-12-02

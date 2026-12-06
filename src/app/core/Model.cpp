@@ -397,6 +397,10 @@ Session *Model::create(const QString &hostId, Session *owner, std::function<void
         if (inSight()) return;
         s->attention = true;
         emit sessionChanged(s);
+        // A program that asks in a loop gets one notification every few seconds, not one per turn.
+        qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (s->lastNotice && now - s->lastNotice < NOTICE_GAP_MS) return;
+        s->lastNotice = now;
         emit attention(s, title, message);
     });
     connect(s->view, &TerminalView::focused, this, [this, s] {

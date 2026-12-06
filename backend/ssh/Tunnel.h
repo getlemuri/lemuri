@@ -32,6 +32,8 @@ struct TunnelSpec {
 
     static TunnelSpec from(const QJsonObject &o);
     QJsonObject json() const;
+    /** It listens on loopback (this computer's, or the server's for remote): no one else can use it. */
+    bool loopback() const;
     /** What is wrong with it, for the user; empty if nothing. */
     QString problem() const;
     /** The same forward, whatever its name: what the frontend names it by to start and stop it. */
@@ -54,6 +56,9 @@ public:
     ~Tunnel();
     Tunnel(const Tunnel &) = delete;
     Tunnel &operator=(const Tunnel &) = delete;
+
+    /** The connections one tunnel carries at most at once: past them a new one is refused. */
+    static constexpr int MAX_CONNECTIONS = 64;
 
     /** Listens and serves; throws SshError if it cannot (the port taken, refused by the server). */
     void start();
@@ -78,6 +83,11 @@ private:
     /** Bytes both ways between the channel and the socket, until both ends are done, either fails, or stop(). */
     void carry(ssh_channel channel, int fd);
     void finish(const QString &why);
+    /** A connection the server forwarded to this remote tunnel's port: carried, unless stopping or full. */
+    bool arrived(ssh_channel channel);
+    /** `work` on a thread of its own, unless MAX_CONNECTIONS are being served already. */
+    bool client(std::function<void()> work);
+    std::atomic<int> serving{0};
 
     std::shared_ptr<SshConnection> conn;
     std::function<void()> changed;

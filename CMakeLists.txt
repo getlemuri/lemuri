@@ -64,6 +64,9 @@ add_library(lemuri-ui STATIC
     src/terminal/Ghost.cpp
     src/terminal/TabStrip.cpp
     src/terminal/TerminalView.cpp
+    src/terminal/TerminalSearch.cpp
+    src/terminal/TerminalLinks.cpp
+    src/terminal/TerminalOsc.cpp
     src/terminal/FilesView.cpp
     src/window/main/Actions.cpp
     src/window/panels/HostTree.cpp
@@ -72,6 +75,7 @@ add_library(lemuri-ui STATIC
     src/window/panels/Views.cpp
     src/dialogs/Settings.cpp
     src/dialogs/Team.cpp
+    src/dialogs/Tunnels.cpp
 )
 target_include_directories(lemuri-ui PUBLIC src)
 # The website's pictures and videos (Shots.cpp: actions, demo, film), driven by environment variables. Off in the

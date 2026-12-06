@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstring>
 #include <libssh/libssh.h>
+#include <map>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -56,9 +57,16 @@ QJsonObject TunnelSpec::json() const {
     return o;
 }
 
+bool TunnelSpec::loopback() const {
+    QString b = bind.trimmed().toLower();
+    return b.isEmpty() || b == "localhost" || b == "::1" || b == "[::1]" || b.startsWith("127.");
+}
+
 QString TunnelSpec::problem() const {
     if (!validPort(port)) return I18n::t("tunnel.badPort", QString::number(port));
-    if (kind == Kind::Socks) return {};
+    // A SOCKS proxy without authentication open to the network is an open proxy into the server's network, in
+    // this computer's name: never, whatever hosts.json says.
+    if (kind == Kind::Socks) return loopback() ? QString() : I18n::t("tunnel.socksOpen");
     if (toHost.isEmpty()) return I18n::t("tunnel.noDestination");
     if (!validPort(toPort)) return I18n::t("tunnel.badPort", QString::number(toPort));
     return {};
@@ -167,6 +175,13 @@ int listenOn(const QString &address, int port, int *chosen) {
 QString lastError(ssh_session s) {
     return QString::fromUtf8(ssh_get_error(s));
 }
+
+/**
+ * The remote forwards of each connection, by the port the server listens on. libssh gives the next forwarded
+ * connection of a session whatever its port: whichever remote tunnel takes it hands it to the one of that port.
+ */
+std::mutex remoteLock;
+std::map<std::pair<const SshConnection *, int>, Tunnel *> remotes;
 }  // namespace
 
 Tunnel::Tunnel(std::shared_ptr<SshConnection> conn, TunnelSpec spec, std::function<void()> changed)
@@ -193,6 +208,10 @@ void Tunnel::start() {
         if (!failed.isEmpty()) throw SshError{I18n::t("tunnel.refused", spec.listenAddress() + ":" + QString::number(spec.port)), failed};
         remoteListening = true;
         bound = port ? port : spec.port;
+        {
+            std::lock_guard<std::mutex> l(remoteLock);
+            remotes[{conn.get(), bound}] = this;
+        }
         conn->users++;
         main = std::thread([this] { remoteLoop(); });
         return;
@@ -210,6 +229,12 @@ void Tunnel::start() {
 
 void Tunnel::stop() {
     stopping = true;
+    if (remoteListening) {
+        // No connection handed to it from now on: its threads can be waited for.
+        std::lock_guard<std::mutex> l(remoteLock);
+        auto it = remotes.find({conn.get(), bound});
+        if (it != remotes.end() && it->second == this) remotes.erase(it);
+    }
     if (main.joinable()) main.join();
     clients.join();
     if (listener >= 0) {
@@ -245,7 +270,9 @@ void Tunnel::acceptLoop() {
         if (fd < 0) continue;
         int one = 1;
         ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-        clients.start([this, fd] { serve(fd); });
+        // Past MAX_CONNECTIONS (a browser on the SOCKS port opening a hundred): refused, the shell on the same
+        // connection stays quick.
+        if (!client([this, fd] { serve(fd); })) ::close(fd);
     }
 }
 
@@ -267,21 +294,49 @@ void Tunnel::remoteLoop() {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
         }
-        clients.start([this, channel] {
-            // To where this computer reaches: the server's side waits meanwhile.
-            int fd = Net::connect(spec.toHost, spec.toPort, 5000);
-            if (fd < 0) {
-                conn->ifConnected([&](ssh_session) {
-                    ssh_channel_close(channel);
-                    ssh_channel_free(channel);
-                });
-                return;
-            }
-            int one = 1;
-            ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-            carry(channel, fd);
-        });
+        // The tunnel of the port it came to, maybe another remote tunnel of this connection.
+        bool taken = false;
+        {
+            std::lock_guard<std::mutex> l(remoteLock);
+            auto it = remotes.find({conn.get(), port});
+            if (it != remotes.end()) taken = it->second->arrived(channel);
+        }
+        if (!taken)
+            conn->ifConnected([&](ssh_session) {
+                ssh_channel_close(channel);
+                ssh_channel_free(channel);
+            });
     }
+}
+
+bool Tunnel::arrived(ssh_channel channel) {
+    if (stopping) return false;
+    return client([this, channel] {
+        // To where this computer reaches: the server's side waits meanwhile.
+        int fd = Net::connect(spec.toHost, spec.toPort, 5000);
+        if (fd < 0) {
+            conn->ifConnected([&](ssh_session) {
+                ssh_channel_close(channel);
+                ssh_channel_free(channel);
+            });
+            return;
+        }
+        int one = 1;
+        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+        carry(channel, fd);
+    });
+}
+
+bool Tunnel::client(std::function<void()> work) {
+    if (++serving > MAX_CONNECTIONS) {
+        serving--;
+        return false;
+    }
+    clients.start([this, work = std::move(work)] {
+        work();
+        serving--;
+    });
+    return true;
 }
 
 bool Tunnel::socks(int fd, QString *host, int *port) {

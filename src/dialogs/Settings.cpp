@@ -635,7 +635,7 @@ struct Choices {
     QFontComboBox *font = nullptr;
     QSpinBox *size = nullptr, *scrollback = nullptr;
     QPushButton *bg = nullptr, *fg = nullptr;
-    QCheckBox *currentLine = nullptr;
+    QCheckBox *currentLine = nullptr, *programsCopy = nullptr;
     std::shared_ptr<QColor> bgColour = std::make_shared<QColor>(), fgColour = std::make_shared<QColor>();
     static inline const QStringList CODES{"auto", "en", "it"};
     static inline const QList<int> PROBE_MINUTES{5, 15, 0};
@@ -645,7 +645,7 @@ struct Choices {
         return QString("%1|%2|%3|%4|%5|%6|%7|%8").arg(theme->currentIndex()).arg(language->currentIndex()).arg(probe->currentIndex()).arg(types->isChecked())
                 .arg(lan->isChecked()).arg(automatic->isChecked()).arg(splash->isChecked()).arg(carrierGrade->isChecked()) + (dock && dock->isChecked() ? "|dock" : "")
                 + QString("|%1|%2|%3|%4|%5").arg(font->currentFont().family()).arg(size->value()).arg(scrollback->value()).arg(colourName(*bgColour)).arg(colourName(*fgColour))
-                + (currentLine->isChecked() ? "|line" : "") + QString("|commands%1").arg(commands->currentIndex());
+                + (currentLine->isChecked() ? "|line" : "") + (programsCopy->isChecked() ? "|copy" : "") + QString("|commands%1").arg(commands->currentIndex());
     }
     /** A colour as saved: #rrggbb, or empty for the theme's. */
     static QString colourName(const QColor &c) { return c.isValid() ? c.name() : QString(); }
@@ -726,6 +726,9 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
     c.scrollback->setValue(ui["terminalScrollback"].toString().toInt() > 0 ? ui["terminalScrollback"].toString().toInt() : TerminalView::DEFAULT_SCROLLBACK);
     c.currentLine = new QCheckBox(T("settings.terminalCurrentLine"));
     c.currentLine->setChecked(ui["terminalCurrentLine"].toString("true") != "false");
+    c.programsCopy = new QCheckBox(T("settings.terminalProgramsCopy"));
+    c.programsCopy->setToolTip(T("settings.terminalProgramsCopy.tip"));
+    c.programsCopy->setChecked(ui["terminalProgramsCopy"].toString("true") != "false");
     // The picker starts from the colour in use: the chosen one, or the theme's.
     auto pick = [](QPushButton *b, std::shared_ptr<QColor> colour, const QColor &theme, const QString &title) {
         QObject::connect(b, &QPushButton::clicked, b, [=] {
@@ -750,7 +753,8 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
                               {T("settings.terminalBg"), c.bg},
                               {T("settings.terminalFg"), line({c.fg, themeColours})},
                               {T("settings.terminalScrollback"), c.scrollback},
-                              {QString(), c.currentLine}});
+                              {QString(), c.currentLine},
+                              {QString(), c.programsCopy}});
     // The theme changes at once, the language at the next start: said beside it.
     // The commands: the column of icons on the left, or a menu bar at the top as most programs have.
     c.commands = new QComboBox;
@@ -949,7 +953,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
     QObject::connect(c.theme, &QComboBox::currentIndexChanged, &d, compare);
     QObject::connect(c.commands, &QComboBox::currentIndexChanged, &d, compare);
     QObject::connect(c.probe, &QComboBox::currentIndexChanged, &d, compare);
-    for (QCheckBox *box : {c.types, c.lan, c.automatic, c.splash, c.carrierGrade, c.dock, c.currentLine})
+    for (QCheckBox *box : {c.types, c.lan, c.automatic, c.splash, c.carrierGrade, c.dock, c.currentLine, c.programsCopy})
         if (box) QObject::connect(box, &QCheckBox::toggled, &d, compare);
     QObject::connect(c.font, &QFontComboBox::currentFontChanged, &d, compare);
     QObject::connect(c.size, &QSpinBox::valueChanged, &d, compare);
@@ -967,6 +971,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
                                                                             {"terminalFg", Choices::colourName(*c.fgColour)},
                                                                             {"terminalCurrentLine", c.currentLine->isChecked() ? "true" : "false"},
                                                                             {"terminalScrollback", QString::number(c.scrollback->value())},
+                                                                            {"terminalProgramsCopy", c.programsCopy->isChecked() ? "true" : "false"},
                                                                             {"menuBar", c.commands->currentIndex() == 1 ? "true" : "false"}}}});
         model->setMenuBar(c.commands->currentIndex() == 1);
         Splash::remember(c.splash->isChecked());
@@ -976,6 +981,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
         TerminalView::setLook(c.font->currentFont().family(), c.size->value());
         TerminalView::setCurrentLine(c.currentLine->isChecked());
         TerminalView::setScrollback(c.scrollback->value());
+        TerminalView::setProgramsCopy(c.programsCopy->isChecked());
         model->setTypesCommands(c.types->isChecked());
         model->request("monitor.probeMinutes", {{"minutes", Choices::PROBE_MINUTES[c.probe->currentIndex()]}});
         if (c.lan->isChecked() != model->lanOn()) model->request("lan.on", {{"on", c.lan->isChecked()}});

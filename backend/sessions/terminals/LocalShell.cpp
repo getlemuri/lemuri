@@ -11,7 +11,9 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -94,17 +96,38 @@ void LocalShell::run() {
     QStringDecoder utf8(QStringDecoder::Utf8);
     char buffer[8192];
     for (;;) {
+        // Not a read that blocks for ever: once closed, a program still holding the terminal (one that ignores the
+        // hang-up) does not keep this thread, nor the backend that waits for it on quitting.
+        struct pollfd p {fd, POLLIN, 0};
+        int ready = ::poll(&p, 1, 200);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready == 0) {
+            if (closed) break;
+            continue;
+        }
         ssize_t n = ::read(fd, buffer, sizeof buffer);
         if (n > 0) {
             onData(utf8.decode(QByteArrayView(buffer, n)));
             continue;
         }
-        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         break;  // the shell has ended (EIO on Linux once the child's side closes)
+    }
+    // A shell that does not go with the hang-up within a second and a half is killed. Waited for out of the lock:
+    // send, resize and close are not held meanwhile.
+    if (pid_t shellPid = child; shellPid > 0) {
+        int waited = 0;
+        while (::waitpid(shellPid, nullptr, WNOHANG) == 0) {
+            if (++waited == 15) {
+                ::kill(shellPid, SIGKILL);
+                ::waitpid(shellPid, nullptr, 0);
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
     }
     {
         std::lock_guard<std::mutex> l(m);
-        if (child > 0) ::waitpid(child, nullptr, 0);
         child = -1;
         if (master >= 0) ::close(master);
         master = -1;
@@ -166,8 +189,15 @@ void LocalShell::close() {
     if (closed.exchange(true)) return;
     {
         std::lock_guard<std::mutex> l(m);
-        // As closing a terminal window: the shell and its jobs get a hang-up.
+        // As closing a terminal window: the shell and what runs in front of it (a server started from it, an
+        // editor) get a hang-up. Bash passes it on to its other jobs.
+        // The whole group in front: the program's own with job control, the shell's without it (then the program
+        // shares the shell's group, and a hang-up to the shell alone would not reach it).
         if (child > 0) ::kill(child, SIGHUP);
+        if (master >= 0) {
+            pid_t front = ::tcgetpgrp(master);
+            if (front > 0) ::killpg(front, SIGHUP);
+        }
     }
     wake.notify_all();
     onState(State::Closed, {});

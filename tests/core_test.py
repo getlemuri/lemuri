@@ -39,11 +39,14 @@ class Core:
         self.asked = []
         self.answers = {}
         self.lock = threading.Condition()
+        # Every line as it came, replies and events: the order the frontend sees.
+        self.seen = []
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
         for line in self.p.stdout:
             m = json.loads(line)
+            self.seen.append(m)
             # A reply has an id and no "event" (the "task" events have an id of their own: the log line's).
             if "id" in m and "event" not in m:
                 with self.lock:
@@ -221,6 +224,36 @@ def echo_server():
     return listener.getsockname()[1]
 
 
+def tag_server(tag):
+    """A TCP server on loopback that says `tag` to each connection, then closes it; its port."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(16)
+
+    def accept():
+        while True:
+            c, _ = listener.accept()
+            with c:
+                c.sendall(tag)
+    threading.Thread(target=accept, daemon=True).start()
+    return listener.getsockname()[1]
+
+
+def told(port):
+    """What a connection to the port is told before it closes (or in 10 s)."""
+    got = b""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as c:
+            c.settimeout(10)
+            while True:
+                b = c.recv(64)
+                if not b:
+                    return got
+                got += b
+    except OSError:
+        return got
+
+
 def echoes(sock, text=b"ping through the tunnel"):
     sock.settimeout(10)
     sock.sendall(text)
@@ -299,6 +332,35 @@ def tunnels(core, hid):
     error = core.fails("tunnel.start", session=s, tunnel=listing[4]["key"])
     check("already taken" in error or "occupata" in error, "a port already taken here is said so: " + error)
     taken.close()
+
+    # A SOCKS proxy on an address other than loopback would be an open proxy into the server's network: refused,
+    # even written into hosts.json by hand.
+    host["tunnels"].append({"kind": "socks", "bind": "0.0.0.0", "port": free_port()})
+    core.call("host.save", host=host)
+    listing = core.call("tunnel.list", session=s)
+    error = core.fails("tunnel.start", session=s, tunnel=listing[-1]["key"])
+    check("SOCKS" in error, "a SOCKS proxy open to the network is refused: " + error)
+    host["tunnels"] = host["tunnels"][:-1]
+    core.call("host.save", host=host)
+
+    # Two remote tunnels on one connection: libssh hands over the next forwarded connection whatever its port, so
+    # each must reach its own destination, never the other's.
+    alpha, beta = tag_server(b"alpha"), tag_server(b"beta")
+    ra, rb = free_port(), free_port()
+    host["tunnels"] += [{"kind": "remote", "port": ra, "toHost": "127.0.0.1", "toPort": alpha},
+                        {"kind": "remote", "port": rb, "toHost": "127.0.0.1", "toPort": beta}]
+    core.call("host.save", host=host)
+    listing = core.call("tunnel.list", session=s)
+    for t in listing:
+        keys[t["kind"] + str(t["port"])] = t["key"]
+    core.call("tunnel.start", session=s, tunnel=keys["remote%d" % ra])
+    core.call("tunnel.start", session=s, tunnel=keys["remote%d" % rb])
+    answers = [(told(ra), told(rb)) for _ in range(12)]
+    check(all(a == b"alpha" and b == b"beta" for a, b in answers), "two ssh -R: each connection reaches its own tunnel's end")
+    core.call("tunnel.stop", session=s, tunnel=keys["remote%d" % ra])
+    core.call("tunnel.stop", session=s, tunnel=keys["remote%d" % rb])
+    host["tunnels"] = host["tunnels"][:-2]
+    core.call("host.save", host=host)
 
     # A second terminal of the host: the auto tunnel stays with the first one.
     s2 = core.call("session.open", host=hid, cols=80, rows=24)["session"]
@@ -634,6 +696,21 @@ def run(core, home, port, served, work):
 
     if want("local shell"):
         print("local shell")
+        # The frontend learns a session's id from the reply: an event of it sent before would be lost (the
+        # terminal left on "connecting", without its prompt). A local shell is connected at once: tried a few times.
+        early = 0
+        for _ in range(20):
+            before = len(core.seen)
+            sid = core.call("session.open", local=True, cols=80, rows=24)["session"]
+            core.state(sid, "CONNECTED")
+            for m in core.seen[before:]:
+                if "id" in m and "event" not in m and isinstance(m.get("ok"), dict) and m["ok"].get("session") == sid:
+                    break
+                if m.get("session") == sid:
+                    early += 1
+                    break
+            core.call("session.close", session=sid)
+        check(early == 0, "no event of a session comes before the reply that names it (%d of 20 did)" % early)
         s = core.call("session.open", local=True, cols=80, rows=24)
         check(s["host"] == "local" and s["title"] == "bash", "local session: " + s["title"])
         s = s["session"]
@@ -669,6 +746,27 @@ def run(core, home, port, served, work):
         core.call("session.input", session=s, data="exit\r")
         core.state(s, "CLOSED")
         check(True, "exit ends the local shell")
+        # Closed with a program in front (a server started from it): the program gets the hang-up too, as when a
+        # terminal window closes. One that ignores it does not keep the backend.
+        marker = os.path.join(home, "hung-up")
+        for ignores in (False, True):
+            s = core.call("session.open", local=True, cols=80, rows=24)["session"]
+            core.state(s, "CONNECTED")
+            trap = "trap '' HUP; " if ignores else "trap 'touch %s; exit' HUP; " % marker
+            # "run-42" is printed by the program only: the echo of the line typed shows $((20+22)).
+            core.call("session.input", session=s, data="sh -c \"%secho run-$((20+22)); while :; do sleep 0.1; done\"\r" % trap)
+            core.output(s, "run-42")
+            started = time.time()
+            core.call("session.close", session=s)
+            core.state(s, "CLOSED")
+            if not ignores:
+                for _ in range(30):
+                    if os.path.exists(marker):
+                        break
+                    time.sleep(0.1)
+                check(os.path.exists(marker), "closing a local shell hangs up the program in front of it")
+            core.call("hello")
+            check(time.time() - started < 5, "the backend answers after closing it (%s)" % ("ignored" if ignores else "hung up"))
 
     if want("monitoring"):
         print("monitoring")

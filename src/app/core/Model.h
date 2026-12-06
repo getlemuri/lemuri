@@ -89,6 +89,8 @@ public:
     bool everConnected = false;
     /** It rang the bell (or asked for a notification) out of sight: its tab is marked until it is looked at. */
     bool attention = false;
+    /** When it last asked for a notification (ms since the epoch): one every NOTICE_GAP at most. */
+    qint64 lastNotice = 0;
     /** The forwards of its host and how each one is doing on this session (see backend/PROTOCOL.md, Tunnels). */
     QJsonArray tunnels;
     /** Null once gone: a view may delete it with the container it had put it in. */
@@ -232,6 +234,8 @@ public:
      */
     void splitGrid(Session *target, bool sideBySide, const QString &hostId, int count);
     static constexpr int MAX_SPLIT = 4;
+    /** The least time between two notifications of one terminal. */
+    static constexpr qint64 NOTICE_GAP_MS = 5000;
     void closePane(Session *s);
     void closeSession(Session *part);
     Session *retry(Session *failed);

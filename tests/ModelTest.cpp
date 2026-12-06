@@ -243,6 +243,9 @@ private slots:
         emit a->view->notified("make", "done");
         QCOMPARE(called.size(), 2);
         QCOMPARE(called[1][2].toString(), QString("done"));
+        // Asked again at once (a program in a loop): one notification every few seconds.
+        emit a->view->notified("make", "again");
+        QCOMPARE(called.size(), 2);
         model->showSession(a);
         QVERIFY(!a->attention);
         QVERIFY(!b->attention);
