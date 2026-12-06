@@ -306,6 +306,9 @@ def join(channel, s):
 
 
 def client(sock, host_key, authorized):
+    # As OpenSSH's sshd for an interactive session: what the shell prints goes out at once (with Nagle's algorithm
+    # each answer would wait for the client's delayed ACK, ~40 ms, and the timings of the tests would be paramiko's).
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     t = paramiko.Transport(sock)
     t.add_server_key(host_key)
     t.set_subsystem_handler("sftp", SFTPServer, Sftp)

@@ -49,6 +49,10 @@ What changes for users, version by version. The format follows [Keep a Changelog
   fraction of the memory it took.
 
 ### Fixed
+- A terminal whose host has a tunnel running answers within a few milliseconds again: its shell looked at the
+  connection every 20 ms while others used it (now 5). Measured with `core_test.py --only "...,tunnel load"`: 0.4 ms
+  with no SOCKS connection, 5 ms with 64 idle ones, about 36 ms with 64 busy ones.
+- Keys typed over SSH go out at once (TCP_NODELAY, as OpenSSH sets it for an interactive session).
 - Closing a local shell hangs up the program in front of it too (a server started from it), as closing a terminal
   window does; one that ignores the hang-up no longer keeps Lemuri's backend from quitting.
 - A local shell could stay on "connecting", without its prompt: it started before the backend's reply had given its

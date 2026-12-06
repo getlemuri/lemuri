@@ -416,6 +416,69 @@ def tunnels(core, hid):
     core.call("host.save", host=host)
 
 
+def tunnel_load(core, hid):
+    """How long the shell takes to answer with 0, 20 and 64 SOCKS connections open, idle and busy (a measure, not a
+    check: run it with --only "...,tunnel load")."""
+    core.answers = {}
+    echo, socks = echo_server(), free_port()
+    host = next(h for h in core.call("hosts")["hosts"] if h["id"] == hid)
+    host["tunnels"] = [{"kind": "socks", "port": socks}]
+    core.call("host.save", host=host)
+    s = core.call("session.open", host=hid, cols=80, rows=24)["session"]
+    core.state(s, "CONNECTED")
+    key = core.call("tunnel.list", session=s)[0]["key"]
+    core.call("tunnel.start", session=s, tunnel=key)
+
+    def through():
+        c = socket.create_connection(("127.0.0.1", socks), timeout=10)
+        c.sendall(b"\x05\x01\x00")
+        c.recv(2)
+        c.sendall(b"\x05\x01\x00\x01\x7f\x00\x00\x01" + echo.to_bytes(2, "big"))
+        c.recv(10)
+        return c
+
+    def shell_ms(rounds=25):
+        times = []
+        for i in range(rounds):
+            started = time.time()
+            core.call("session.input", session=s, data="echo lat%d-$((%d+1))\r" % (i, i))
+            core.output(s, "lat%d-%d" % (i, i + 1))
+            times.append((time.time() - started) * 1000)
+        times.sort()
+        return times[len(times) // 2], times[int(len(times) * 0.9)]
+
+    open_ = []
+    busy = threading.Event()
+
+    def keep_busy(c):
+        while busy.is_set():
+            try:
+                c.sendall(b"x" * 512)
+                c.recv(4096)
+            except OSError:
+                return
+    for n in (0, 20, 64):
+        while len(open_) < n:
+            open_.append(through())
+        idle = shell_ms()
+        busy.set()
+        workers = [threading.Thread(target=keep_busy, args=(c,), daemon=True) for c in open_]
+        for w in workers:
+            w.start()
+        loaded = shell_ms() if open_ else idle
+        busy.clear()
+        for w in workers:
+            w.join(5)
+        print("  %2d SOCKS connections: shell echo %.1f ms (p90 %.1f) idle, %.1f ms (p90 %.1f) busy"
+              % (n, idle[0], idle[1], loaded[0], loaded[1]))
+    for c in open_:
+        c.close()
+    core.call("session.close", session=s)
+    core.state(s, "CLOSED")
+    host["tunnels"] = []
+    core.call("host.save", host=host)
+
+
 def run(core, home, port, served, work):
     if want("application"):
         print("application")
@@ -543,6 +606,11 @@ def run(core, home, port, served, work):
     if want("tunnels"):
         print("tunnels")
         tunnels(core, hid)
+
+    # A measure, not a check: only when asked by name.
+    if ONLY and "tunnel load" in ONLY:
+        print("tunnel load")
+        tunnel_load(core, hid)
 
     if want("host keys"):
         print("host keys")

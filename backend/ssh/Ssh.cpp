@@ -520,6 +520,10 @@ std::shared_ptr<SshConnection> SshConnection::connectOne(const Host &h, const Ss
     set(SSH_OPTIONS_KNOWNHOSTS, knownFile.constData());
     // Only what the host says: ~/.ssh/config is imported by hand.
     set(SSH_OPTIONS_PROCESS_CONFIG, &no);
+    // Keys go out at once, as OpenSSH does for an interactive session: with Nagle's algorithm a key typed while the
+    // last one is not acknowledged yet waits for the server's delayed ACK, about 40 ms on Linux.
+    int yes = 1;
+    set(SSH_OPTIONS_NODELAY, &yes);
     if (fd >= 0) set(SSH_OPTIONS_FD, &fd);
     if (ssh_connect(s) != SSH_OK) throw failure(lastError(s));
     checkHostKey(s, h, p, warnings);
@@ -962,7 +966,7 @@ void SshShell::loop(ssh_channel channel) {
     Ssh::Stall stall;
     while (!closed) {
         // Something sent and not acknowledged yet: looked at every second, so that a stall shows soon.
-        int timeout = c->users > 0 ? 20 : (stall.watching() || stall.stalled()) ? 1000 : 15000;
+        int timeout = c->users > 0 ? 5 : (stall.watching() || stall.stalled()) ? 1000 : 15000;
         pollfd p[2] = {{c->socket(), POLLIN, 0}, {wakeFds[0], POLLIN, 0}};
         ::poll(p, 2, timeout);
         if (p[1].revents & POLLIN) {
