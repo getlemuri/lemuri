@@ -541,30 +541,22 @@ private slots:
         TerminalView::setScrollback(TerminalView::DEFAULT_SCROLLBACK);
     }
 
-    void aProgramPutsTextInTheClipboard() {
+    void aProgramNeverReachesTheClipboard() {
         std::unique_ptr<TerminalView> t(with({"tmux"}));
-        QApplication::clipboard()->setText("before");
-        // Out of sight (not shown): nothing changes.
-        t->write("\x1b]52;c;" + QString::fromLatin1(QByteArray("from a hidden tab").toBase64()) + "\a");
-        QCOMPARE(QApplication::clipboard()->text(), QString("before"));
         t->show();
         t->activateWindow();
         QVERIFY(QTest::qWaitForWindowActive(t.get()));
-        // OSC 52 "c;base64", as tmux and neovim send it, ended by BEL or ST.
-        t->write("\x1b]52;c;" + QString::fromLatin1(QByteArray("copied from the server").toBase64()) + "\a");
-        QCOMPARE(QApplication::clipboard()->text(), QString("copied from the server"));
-        t->write("\x1b]52;;" + QString::fromLatin1(QString("caffè").toUtf8().toBase64()) + "\x1b\\");
-        QCOMPARE(QApplication::clipboard()->text(), QString("caffè"));
-        // Asked to read it: nothing sent back, nothing changed. Not base64: ignored.
+        QApplication::clipboard()->setText("before");
+        // OSC 52, as tmux and neovim send it (ended by BEL or ST), even from the terminal in use: dropped.
         QSignalSpy sent(t.get(), &TerminalView::input);
-        t->write("\x1b]52;c;?\a\x1b]52;c;not*base64!\a");
+        t->write("\x1b]52;c;" + QString::fromLatin1(QByteArray("from the server").toBase64()) + "\a");
+        t->write("\x1b]52;;" + QString::fromLatin1(QByteArray("again").toBase64()) + "\x1b\\");
+        t->write("\x1b]52;c;?\a");  // asked to read it: no answer
+        QCOMPARE(QApplication::clipboard()->text(), QString("before"));
         QVERIFY(sent.isEmpty());
-        QCOMPARE(QApplication::clipboard()->text(), QString("caffè"));
-        // Turned off in the settings: nothing either.
-        TerminalView::setProgramsCopy(false);
-        t->write("\x1b]52;c;" + QString::fromLatin1(QByteArray("off").toBase64()) + "\a");
-        QCOMPARE(QApplication::clipboard()->text(), QString("caffè"));
-        TerminalView::setProgramsCopy(true);
+        // What follows is shown as usual.
+        t->write("after");
+        QVERIFY(t->whereIs("after").x() >= 0);
     }
 
     void programsAskForNotificationsAndRingTheBell() {

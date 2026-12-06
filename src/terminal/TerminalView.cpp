@@ -115,16 +115,7 @@ TerminalView::TerminalView(QWidget *parent) : QWidget(parent) {
     }();
     vterm_screen_set_unrecognised_fallbacks(screen, &fallbacks, this);
 #endif
-#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
-    // OSC 52, which libvterm 0.3 reads itself (base64 decoded): what a program copies goes to the clipboard. Asked
-    // to read the clipboard, it gets no answer.
-    static VTermSelectionCallbacks selection = [] {
-        VTermSelectionCallbacks c{};
-        c.set = &TerminalView::onSelection;
-        return c;
-    }();
-    vterm_state_set_selection_callbacks(vterm_obtain_state(vt), &selection, this, selectionBuffer, sizeof selectionBuffer);
-#endif
+    // No selection callbacks: OSC 52 (a program writing or reading the clipboard) is dropped by libvterm.
     vterm_screen_enable_altscreen(screen, 1);
     colours();
     // A change of theme: the new colours, the text as it is.

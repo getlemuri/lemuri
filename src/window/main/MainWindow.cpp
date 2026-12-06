@@ -306,7 +306,6 @@ void MainWindow::prefs(const QJsonObject &ui) {
     TerminalView::setLook(ui["terminalFont"].toString(), ui["terminalFontSize"].toString().toInt());
     TerminalView::setCurrentLine(ui["terminalCurrentLine"].toString("true") != "false");
     if (int lines = ui["terminalScrollback"].toString().toInt(); lines > 0) TerminalView::setScrollback(lines);
-    TerminalView::setProgramsCopy(ui["terminalProgramsCopy"].toString("true") != "false");
     Theme::setTerminalColours(QColor(ui["terminalBg"].toString()), QColor(ui["terminalFg"].toString()));
     model->setRecentHosts(ui["recentHosts"].toString().split(',', Qt::SkipEmptyParts));
     QList<LaunchGroup> groups;

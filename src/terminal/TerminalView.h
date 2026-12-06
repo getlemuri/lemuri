@@ -43,8 +43,6 @@ public:
     static constexpr int DEFAULT_PX = 13;
     /** How many lines each terminal keeps above its screen (a setting): every terminal, the oldest lines over it dropped. */
     static void setScrollback(int lines);
-    /** Whether a program on the server may put text in the clipboard (OSC 52), from the terminal in use only. */
-    static void setProgramsCopy(bool on);
     static constexpr int DEFAULT_SCROLLBACK = 10000, MIN_SCROLLBACK = 1000, MAX_SCROLLBACK = 100000;
     /** Whether the line being typed on is lit, as in a code editor (a setting, on unless turned off): every terminal. */
     static void setCurrentLine(bool on);
@@ -173,14 +171,6 @@ private:
     static int onOsc(int command, VTermStringFragment frag, void *self);
 #endif
     static int onBell(void *self);
-    /** OSC 52 as libvterm 0.2 leaves it to us ("targets;base64"); 0.3 reads it itself (onSelection). */
-    void osc52(const QByteArray &body);
-#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
-    static int onSelection(VTermSelectionMask mask, VTermStringFragment frag, void *self);
-    char selectionBuffer[4096];
-#endif
-    QByteArray clipPiece;
-    void copyFromProgram(const QString &text, bool clipboard, bool primary);
     void oscNotify(int command, const QByteArray &body);
 
     VTermScreenCell cellAt(int line, int col) const;

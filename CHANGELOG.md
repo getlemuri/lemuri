@@ -31,10 +31,6 @@ What changes for users, version by version. The format follows [Keep a Changelog
   again in the same terminal and in the same place of the split. What the program that was running had left on (the
   alternate screen, the mouse) is turned off first.
 
-- What a program on the server copies reaches this computer's clipboard (OSC 52: tmux with `set-clipboard on`, vim
-  and neovim with an OSC 52 clipboard), with a short "Copied" by the cursor. Only from the terminal in use, never
-  from a tab out of sight or a window behind others; it can be turned off in Settings › Appearance. A program can
-  write the clipboard, never read it.
 - The bell of a terminal out of sight (another tab, the window behind others) puts an amber dot on its tab until it
   is looked at, and the window asks for attention in the task bar. A bell in the terminal being used does nothing.
 - Notifications that programs ask for (OSC 9, OSC 777, as in `printf '\e]9;Backup done\a'`) are shown by the system
