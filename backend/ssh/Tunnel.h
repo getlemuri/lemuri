@@ -34,6 +34,12 @@ struct TunnelSpec {
     QJsonObject json() const;
     /** It listens on loopback (this computer's, or the server's for remote): no one else can use it. */
     bool loopback() const;
+    /**
+     * Who else can reach it: "here" (loopback only), "network" (a local or SOCKS port on another address: anyone on
+     * this computer's network), "internet" (a remote port on another address: anyone who reaches the server, often
+     * the whole Internet, if the server allows it). The one rule; the tunnels window asks it (tunnel.check).
+     */
+    QString exposure() const;
     /** What is wrong with it, for the user; empty if nothing. */
     QString problem() const;
     /** The same forward, whatever its name: what the frontend names it by to start and stop it. */

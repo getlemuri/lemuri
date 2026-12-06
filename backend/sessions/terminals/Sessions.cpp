@@ -13,6 +13,7 @@
 #include "vault/VaultAccess.h"
 
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <algorithm>
 #include <mutex>
@@ -119,6 +120,17 @@ void Sessions::ops(Router &router) {
     router.op("session.close", [this](const QJsonObject &m) {
         close(Params::need(m, "session"));
         return QJsonValue();
+    });
+    // The tunnels window's rows, before they are saved: what is wrong with each, and who else could reach it. The
+    // rules are TunnelSpec's only, so the window and the backend cannot say different things.
+    router.op("tunnel.check", [](const QJsonObject &m) {
+        QJsonArray out;
+        for (const QJsonValue &v : m["tunnels"].toArray()) {
+            TunnelSpec t = TunnelSpec::from(v.toObject());
+            QString problem = t.problem();
+            out.append(QJsonObject{{"problem", problem.isEmpty() ? QJsonValue() : QJsonValue(problem)}, {"exposure", t.exposure()}});
+        }
+        return QJsonValue(out);
     });
     router.op("tunnel.list", [this](const QJsonObject &m) {
         QString sid = Params::need(m, "session");

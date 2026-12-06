@@ -109,6 +109,7 @@ stop with their session.
 
 | op | params | ok |
 |---|---|---|
+| `tunnel.check` | `tunnels` (as the host keeps them) | for each: `problem` (or null) and `exposure`: `here` (loopback only), `network` (anyone on this computer's network), `internet` (a remote port open on the server) |
 | `tunnel.list` | `session` | the list below; first stops what runs of a forward no longer in the host (removed or changed) |
 | `tunnel.start` | `session, tunnel` (its `key`) | the list below; an error if it cannot (port taken, refused) |
 | `tunnel.stop` | `session, tunnel` | the list below |

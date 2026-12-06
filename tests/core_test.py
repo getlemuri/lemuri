@@ -333,6 +333,20 @@ def tunnels(core, hid):
     check("already taken" in error or "occupata" in error, "a port already taken here is said so: " + error)
     taken.close()
 
+    # The window's rows checked by the backend's one rule: who else could reach each, and what may not run.
+    checked = core.call("tunnel.check", tunnels=[
+        {"kind": "local", "port": 8080},
+        {"kind": "local", "bind": "[::1]", "port": 8081, "toHost": "x", "toPort": 1},
+        {"kind": "local", "bind": "0.0.0.0", "port": 8082, "toHost": "x", "toPort": 1},
+        {"kind": "remote", "bind": "0.0.0.0", "port": 8083, "toHost": "x", "toPort": 1},
+        {"kind": "remote", "port": 8084, "toHost": "x", "toPort": 1},
+        {"kind": "socks", "bind": "192.168.1.5", "port": 1080},
+    ])
+    check([c["exposure"] for c in checked] == ["here", "here", "network", "internet", "here", "network"],
+          "tunnel.check: loopback, the network, the Internet for a remote port open on the server")
+    check(checked[0]["problem"] and checked[1]["problem"] is None and checked[5]["problem"] and "SOCKS" in checked[5]["problem"],
+          "tunnel.check: a local tunnel without destination and a SOCKS proxy open to the network are refused")
+
     # A SOCKS proxy on an address other than loopback would be an open proxy into the server's network: refused,
     # even written into hosts.json by hand.
     host["tunnels"].append({"kind": "socks", "bind": "0.0.0.0", "port": free_port()})

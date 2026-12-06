@@ -59,7 +59,13 @@ QJsonObject TunnelSpec::json() const {
 
 bool TunnelSpec::loopback() const {
     QString b = bind.trimmed().toLower();
-    return b.isEmpty() || b == "localhost" || b == "::1" || b == "[::1]" || b.startsWith("127.");
+    if (b.startsWith('[') && b.endsWith(']')) b = b.mid(1, b.size() - 2);
+    return b.isEmpty() || b == "localhost" || b == "::1" || b.startsWith("127.");
+}
+
+QString TunnelSpec::exposure() const {
+    if (loopback()) return "here";
+    return kind == Kind::Remote ? "internet" : "network";
 }
 
 QString TunnelSpec::problem() const {

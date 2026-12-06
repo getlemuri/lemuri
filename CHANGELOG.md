@@ -57,8 +57,9 @@ What changes for users, version by version. The format follows [Keep a Changelog
   destination, since libssh hands over the next forwarded connection whatever its port. Each now reaches its own.
 - A tunnel carries at most 64 connections at once (a browser on the SOCKS port opens many): past them a new one is
   refused, and the shell on the same connection stays quick.
-- A SOCKS tunnel listens on this computer only; a local tunnel on another address is said, in the tunnels window, to
-  be open to everyone on the network.
+- A SOCKS tunnel listens on this computer only. The tunnels window says which tunnels others could reach: a local one
+  on another address (anyone on the network), and a remote one on another address (anyone who reaches the server,
+  often the whole Internet). The rules are the backend's only (`tunnel.check`), the window asks them.
 - Struck-out text (git, neovim, Markdown) is drawn struck out instead of plain.
 
 ## [0.2.1] - 2026-12-02
