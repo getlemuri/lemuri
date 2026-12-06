@@ -254,13 +254,10 @@ void Tunnel::remoteLoop() {
         ssh_channel channel = nullptr;
         int port = 0;
         bool connected = conn->ifConnected([&](ssh_session s) {
-#if LIBSSH_VERSION_INT >= SSH_VERSION_INT(0, 11, 0)
+            // libssh 0.10 and later (the least CMakeLists.txt takes); ssh_channel_accept_forward is deprecated there.
             char *origin = nullptr;
             channel = ssh_channel_open_forward_port(s, 0, &port, &origin, nullptr);
             if (origin) ssh_string_free_char(origin);
-#else
-            channel = ssh_channel_accept_forward(s, 0, &port);
-#endif
         });
         if (!connected) {
             finish(I18n::t("tunnel.connectionGone"));
