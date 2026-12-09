@@ -43,6 +43,11 @@
     <category>System</category>
   </categories>
   <releases>
+    <release version="0.2.2" date="2026-12-09">
+      <description>
+        <p>Per-host SSH tunnels, terminals that survive a lost connection and reconnect in place, the mouse in htop, vim and tmux, search and clickable links in the terminal, bell and notifications, and a longer scrollback in less memory.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-02">
       <description>
         <p>A server's shell from any terminal with lemuri --ssh, file transfers about ten times faster, the files view as a drawer over the terminal, a band when a server stops answering, terminal settings and an optional menu bar.</p>

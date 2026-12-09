@@ -4,6 +4,8 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-09
+
 ### Added
 - The mouse reaches the programs that ask for it: clicks, drags and the wheel in htop, mc, ranger, vim with
   `mouse=a`, neovim, tmux and byobu with `mouse on`. Shift keeps the mouse for Lemuri, to select and paste, and
@@ -20,7 +22,6 @@ What changes for users, version by version. The format follows [Keep a Changelog
   program that takes the mouse (htop, tmux) the click is the program's and Ctrl+click (Cmd+click on a Mac) opens.
   Only web addresses open (http, https, ftp): never a file of the server.
 - The cursor takes the shape a program asks for: a bar in vim's insert mode, an underline, a block again.
-
 - Tunnels for each host: local (ssh -L, a port of this computer to an address the server reaches, such as its web
   page), remote (ssh -R) and SOCKS (ssh -D), made in the host's menu › Tunnels… and saved with it. Those marked Auto
   start when a terminal of the host connects; the others from the tunnel button over the terminal, which turns green
@@ -30,7 +31,6 @@ What changes for users, version by version. The format follows [Keep a Changelog
   what it showed stays, a band at its foot says the connection is lost, and Enter (or a click on the band) connects
   again in the same terminal and in the same place of the split. What the program that was running had left on (the
   alternate screen, the mouse) is turned off first.
-
 - The bell of a terminal out of sight (another tab, the window behind others) puts an amber dot on its tab until it
   is looked at, and the window asks for attention in the task bar. A bell in the terminal being used does nothing.
 - Notifications that programs ask for (OSC 9, OSC 777, as in `printf '\e]9;Backup done\a'`) are shown by the system

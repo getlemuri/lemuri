@@ -1,3 +1,15 @@
+lemuri (0.2.2-1) unstable; urgency=medium
+
+  * Tunnels for each host: local, remote and SOCKS, started with the terminal.
+  * A lost connection keeps the terminal; Enter connects it again in place.
+  * The mouse reaches htop, mc, vim, tmux; the wheel scrolls less and man.
+  * Search in the terminal, clickable links, cursor shapes, triple click.
+  * Bell and notifications of terminals out of sight; Open here with grids.
+  * Scrollback from 1,000 to 100,000 lines, in a fraction of the memory.
+  * Faster shells with tunnels running; TCP_NODELAY on SSH.
+
+ -- Lemuri contributors <noreply@getlemuri.github.io>  Wed, 09 Dec 2026 12:00:00 +0000
+
 lemuri (0.2.1-1) unstable; urgency=medium
 
   * lemuri --ssh NAME: a server's shell in the terminal it is typed in.
