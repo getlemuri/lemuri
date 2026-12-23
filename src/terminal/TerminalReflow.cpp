@@ -3,7 +3,6 @@
 #include <QTimer>
 
 #include <algorithm>
-#include <cstring>
 
 // A new size: the lines the terminal had broken at its edge are joined and broken again at the new one, on the screen
 // and in the scrollback. libvterm alone cuts them, for good; its own reflow leaves the scrollback as it is, and can
@@ -241,28 +240,131 @@ QByteArray TerminalView::unfinishedOf(const QByteArray &b) {
         } else {
             const char last = c == '[' ? '\x3f' : '\x2f';
             if (c == '[') i++;
-            while (i < n && b[i] >= '\x20' && b[i] <= last) i++;
-            if (i >= n) return b.mid(start);
+            // Written again after a new size, it does not pass through the guard: no parameters too many.
+            qsizetype keep = n;
+            for (int arguments = 1; i < n && b[i] >= '\x20' && b[i] <= last; i++)
+                if (c == '[' && (b[i] == ';' || b[i] == ':') && ++arguments == SequenceGuard::MAX_ARGUMENTS + 1) keep = i;
+            if (i >= n) return b.mid(start, keep - start);
             if (b[i] != '\x1b') i++;
         }
     }
     return {};
 }
 
+bool TerminalView::SequenceGuard::sequence(unsigned char c) {
+    if (in == In::Leader && c >= 0x3c && c <= 0x3f) {
+        plain = false;
+        return false;
+    }
+    if (in == In::Leader) in = In::Arguments;
+    if (in == In::Arguments && c >= '0' && c <= '9') {
+        if (arguments == 1) count = std::min(count * 10 + (c - '0'), 100000);
+        return arguments > MAX_ARGUMENTS;
+    }
+    if (in == In::Arguments && (c == ';' || c == ':')) {
+        arguments = std::min(arguments + 1, MAX_ARGUMENTS + 1);
+        return arguments > MAX_ARGUMENTS;
+    }
+    if (c >= 0x20 && c <= 0x2f) {
+        in = In::Intermediates;
+        plain = false;
+        return false;
+    }
+    in = In::Text;  // the final character, or one that does not belong here
+    return false;
+}
+
+std::vector<TerminalView::SequenceGuard::Found> TerminalView::SequenceGuard::find(const QByteArray &b, qsizetype from) {
+    std::vector<Found> found;
+    for (qsizetype i = from; i < b.size(); i++) {
+        if (in == In::Text) {
+            i = b.indexOf('\x1b', i);
+            if (i < 0) break;
+        }
+        const auto c = static_cast<unsigned char>(b[i]);
+        const bool string = in == In::String || in == In::StringEscape;
+        if (c == 0x00 || c == 0x7f) continue;
+        if (c == 0x18 || c == 0x1a) in = In::Text;
+        else if (c == 0x1b) {
+            in = string ? In::StringEscape : In::Escape;
+            intermediate = false;
+        } else if (c < 0x20) {
+            if (c == '\a' && string) in = In::Text;
+        } else if (in == In::StringEscape || (in == In::Escape && intermediate)) {
+            // ESC \ ends a string; any other sequence drops it, and "[" does not start one there.
+            if (c <= 0x2f) {
+                in = In::Escape;
+                intermediate = true;
+            } else if (c < 0x7f) in = In::Text;
+        } else if (in == In::Escape) {
+            if (c == '[') {
+                in = In::Leader;
+                plain = true;
+                arguments = 1;
+                count = 0;
+            } else if (c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_') in = In::String;
+            else if (c <= 0x2f) intermediate = true;
+            else if (c < 0x7f) in = In::Text;
+        } else if (in != In::String) {
+            if (sequence(c)) {
+                if (!found.empty() && found.back().count == 0 && found.back().end == i) found.back().end++;
+                else found.push_back({i, i + 1, 0});
+            } else if (in == In::Text && c == 'b' && plain) found.push_back({i, i + 1, std::max(count, 1)});
+        }
+    }
+    return found;
+}
+
+void TerminalView::repeatLast(int count) {
+    VTermPos p;
+    vterm_state_get_cursorpos(vterm_obtain_state(vt), &p);
+    if (p.row < 0 || p.row >= rows || p.col <= 0 || p.col >= cols) return;
+    const int sb = int(scrollback.size());
+    // On the last column with a character there: the line is full, nothing more fits.
+    if (p.col == cols - 1 && cellAt(sb + p.row, p.col).chars[0]) return;
+    // The character is the one before the cursor; a wide one takes two cells, the second marked with -1.
+    VTermScreenCell c = cellAt(sb + p.row, p.col - 1);
+    if (c.chars[0] == uint32_t(-1) && p.col > 1) c = cellAt(sb + p.row, p.col - 2);
+    if (c.chars[0] < 0x20 || c.chars[0] == uint32_t(-1)) return;
+    QString one;
+    for (int i = 0; i < VTERM_MAX_CHARS_PER_CELL && c.chars[i]; i++) one += QString::fromUcs4(reinterpret_cast<const char32_t *>(&c.chars[i]), 1);
+    const QByteArray text = one.repeated(std::min(count, (cols - p.col) / std::max(1, int(c.width)))).toUtf8();
+    vterm_input_write(vt, text.constData(), size_t(text.size()));
+}
+
 void TerminalView::toScreen(const QByteArray &bytes) {
     const QByteArray all = unfinished + bytes;
     qsizetype done = unfinished.size();
+    const std::vector<SequenceGuard::Found> found = guard.find(all, done);
+    size_t next = 0;
     // Up to there. A saved cursor put back (ESC 8, the end of vim) may be past the edge of a screen made smaller since:
     // libvterm would then write outside its memory, so it is brought back inside before anything else.
+    struct Back {
+        QByteArray sequence;
+        qsizetype end = -1;  // of the next one in `all`
+    };
+    Back backs[] = {{"\x1b" "8"}, {"\x1b[?1048l"}, {"\x1b[?1049l"}};
     auto put = [&](qsizetype upTo) {
         while (done < upTo) {
             qsizetype end = upTo;
-            for (const char *back : {"\x1b" "8", "\x1b[?1048l", "\x1b[?1049l"}) {
-                const qsizetype length = qsizetype(strlen(back)), at = all.indexOf(back, std::max<qsizetype>(0, done - length + 1));
-                if (at >= 0) end = std::min(end, at + length);
+            for (Back &b : backs) {
+                if (b.end <= done) {
+                    const qsizetype at = all.indexOf(b.sequence, std::max<qsizetype>(0, done - b.sequence.size() + 1));
+                    b.end = at < 0 ? all.size() + 1 : at + b.sequence.size();
+                }
+                end = std::min(end, b.end);
             }
-            vterm_input_write(vt, all.constData() + done, size_t(end - done));
+            const bool stop = next < found.size() && found[next].at < end;
+            if (stop) end = found[next].at;
+            if (end > done) vterm_input_write(vt, all.constData() + done, size_t(end - done));
             done = end;
+            if (stop) {
+                if (found[next].count > 0) {
+                    vterm_input_write(vt, "\x18", 1);  // the sequence without its end: dropped
+                    repeatLast(found[next].count);
+                }
+                done = found[next++].end;
+            }
             VTermPos p;
             vterm_state_get_cursorpos(vterm_obtain_state(vt), &p);
             cursor = p;  // libvterm does not always tell when it brings it back itself

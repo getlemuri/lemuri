@@ -688,6 +688,64 @@ private slots:
             }
     }
 
+    void repeatingACharacterNeverFreezes() {
+        auto shows = [](const QStringList &pieces, const QString &expected) {
+            std::unique_ptr<TerminalView> t(with({}));
+            size(t.get(), 10, 4);
+            for (const QString &p : pieces) t->write(p);
+            std::vector<int> colOf;
+            QCOMPARE(t->lineColumns(0, colOf).trimmed(), expected);
+        };
+        shows({"\x1b[3b", "ok"}, "ok");  // no character yet: it never ended
+        shows({"a\x1b[3bz"}, "aaaaz");
+        shows({"a\x1b[bz"}, "aaz");
+        shows({"a\x1b[2b\x1b[2bz"}, "aaaaaz");
+        shows({"a\x1b[99999999999999bz"}, "aaaaaaaaaa");  // to the edge, the z on the next line
+        shows({"0123456789\x1b[5b"}, "0123456789");
+        shows({QString::fromUtf8("日\x1b[20b")}, QString::fromUtf8("日日日日日"));
+        shows({QString::fromUtf8("x日\x1b[20b")}, QString::fromUtf8("x日日日日"));
+        shows({QString::fromUtf8("\x1b(0q\x1b[3b\x1b(B")}, QString::fromUtf8("────"));
+        // In pieces, with control characters inside, after a string dropped half way.
+        shows({"a\x1b", "[", "3", "b", "z"}, "aaaaz");
+        shows({QString("a\x1b[3\x07"), "bz"}, "aaaaz");
+        shows({"a\x1b]0;t\x1b[3bz"}, "a3bz");
+        shows({"a\x1b]0;t\x1b\\\x1b[3bz"}, "aaaaz");
+        // Not the sequence: text, and others that end in b.
+        shows({"a[3bz"}, "a[3bz");
+        shows({"a\x1b[?3bz"}, "az");
+        // A size in the middle of it.
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 10, 4);
+        t->write("a\x1b[3");
+        size(t.get(), 20, 4);
+        t->write("bz");
+        QCOMPARE(all(t.get()), QStringList{"aaaaz"});
+    }
+
+    void parametersTooManyAreDropped() {
+        for (const QString &sep : {QString(";"), QString(":")})
+            for (int n : {12, 13, 14, 15, 16, 17, 40, 5000}) {
+                std::unique_ptr<TerminalView> t(with({}));
+                size(t.get(), 40, 4);
+                QString seq = "\x1b[" + ("7" + sep).repeated(n) + "38m";
+                t->write(seq + "whole ");
+                t->write(seq.left(seq.size() / 2));
+                size(t.get(), 50, 4);  // written again to libvterm, in the middle
+                t->write(seq.mid(seq.size() / 2) + "halves ");
+                const QString tail = "\x1b[" + seq.mid(2).right(200);
+                for (const QChar &c : tail) t->write(c);  // one at a time
+                t->write("end");
+                QCOMPARE(all(t.get()), QStringList{"whole halves end"});
+            }
+        // The longest ones in use: four attributes and two colours, all there.
+        std::unique_ptr<TerminalView> t(with({}));
+        t->write("\x1b[0;1;3;4;38;2;10;20;30;48;2;40;50;60mx");
+        VTermScreenCell c = t->cellAt(0, 0);
+        QVERIFY(c.attrs.bold && c.attrs.italic && c.attrs.underline);
+        QCOMPARE(t->colour(c.fg, true), QColor(10, 20, 30));
+        QCOMPARE(t->colour(c.bg, false), QColor(40, 50, 60));
+    }
+
     void aSavedCursorPastTheEdgeComesBackInside() {
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 80, 20);

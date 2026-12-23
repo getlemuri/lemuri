@@ -289,6 +289,31 @@ private:
     static QByteArray unfinishedOf(const QByteArray &bytes);
     void toScreen(const QByteArray &bytes);
 
+    /**
+     * What must not reach libvterm, found in what arrives; it reads the sequences as libvterm does, across the pieces
+     * they come in. REP (CSI n b: the last character again, n times): libvterm loops for ever if there is no character
+     * yet, and writes outside the line with a wide one. The parameters of a sequence past MAX_ARGUMENTS: libvterm has
+     * room for 16, writes the others over its own memory, and may read two past the last.
+     */
+    struct SequenceGuard {
+        static constexpr int MAX_ARGUMENTS = 14;
+        /** From `at` up to `end`: the final "b" of a REP, with how many times, or parameters to drop (`count` 0). */
+        struct Found {
+            qsizetype at, end;
+            int count;
+        };
+        std::vector<Found> find(const QByteArray &b, qsizetype from);
+
+    private:
+        enum class In { Text, Escape, Leader, Arguments, Intermediates, String, StringEscape } in = In::Text;
+        bool plain = true, intermediate = false;
+        int arguments = 1, count = 0;
+        /** The next character of a sequence; true if it is of a parameter too many. */
+        bool sequence(unsigned char c);
+    };
+    SequenceGuard guard;
+    void repeatLast(int count);
+
     /** The OSC 8 being read (it may come in pieces), and the link opened and not closed yet. */
     QByteArray oscPiece;
     bool linkOpen = false;

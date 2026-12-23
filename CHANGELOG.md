@@ -11,6 +11,9 @@ What changes for users, version by version. The format follows [Keep a Changelog
 ### Fixed
 - A terminal made narrower and then wider again gets its long lines back: they are broken again at the new width, on
   the screen and in the scrollback, instead of staying cut. Also when the size changes under vim, less or htop.
+- A program or a server could freeze Lemuri, or close it, with the sequence that repeats a character (CSI b).
+- A sequence with more than 16 parameters, from a server or in a file shown with cat, made libvterm write outside its
+  memory and closed Lemuri. The parameters too many are now dropped.
 
 ## [0.2.2] - 2026-12-09
 
