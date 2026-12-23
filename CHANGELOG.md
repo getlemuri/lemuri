@@ -4,6 +4,10 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Changed
+- The + beside the tabs always opens a local shell; it used to open another session of the server in view.
+  A second terminal of the same server is now in the menu of the host, Open another console.
+
 ## [0.2.2] - 2026-12-09
 
 ### Added

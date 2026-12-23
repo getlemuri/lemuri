@@ -1,7 +1,10 @@
 // The tabs and splits of the Model, against tests/fakecore.py.
 #include "app/core/Backend.h"
 #include "app/core/Model.h"
+#include "terminal/TabStrip.h"
 #include "terminal/TerminalView.h"
+#include "window/main/Actions.h"
+#include "window/panels/Views.h"
 
 #include <QJsonArray>
 #include <QtTest>
@@ -270,6 +273,17 @@ private slots:
         QTRY_COMPARE(tabHosts(), (QStringList{"local", "h2"}));
         QVERIFY(!model->sessions().contains(a));
         QVERIFY(!model->active().contains("h1"));
+    }
+
+    void thePlusOpensALocalShellFromAServersConsole() {
+        Session *a = model->openSession("h1");
+        QTRY_VERIFY(connected(a));
+        QWidget window;
+        Actions actions(model, &window);
+        ConsoleView console(model, &actions, "h1");
+        emit console.findChild<TabStrip *>()->plusClicked();
+        QCOMPARE(tabHosts(), (QStringList{"h1", "local"}));
+        QCOMPARE(inView(), model->tabs().last());
     }
 
     void exitInALocalTabClosesIt() {

@@ -1119,10 +1119,8 @@ void ConsoleView::build(QWidget *extra) {
     connect(strip, &TabStrip::closeRequested, this, [this](int i) {
         if (i >= 0 && i < shownTabs.size()) this->model->closeSession(shownTabs[i]);
     });
-    connect(strip, &TabStrip::plusClicked, this, [this] {
-        Session *t = ghost ? shown : nullptr;
-        this->model->openSession(t ? t->hostId : this->hostId);
-    });
+    // Always a local shell, whatever the tab in view: another session of a server is in the menu of its host.
+    connect(strip, &TabStrip::plusClicked, this, [this] { this->model->openLocal(); });
     connect(model, &Model::sessionsChanged, this, &ConsoleView::rebuild);
     connect(model, &Model::sessionChanged, this, &ConsoleView::refreshStrip);
     if (ghost) connect(model, &Model::positionChanged, this, &ConsoleView::rebuild);

@@ -669,6 +669,8 @@ void Actions::changeVaultPassword() {
 QMenu *Actions::hostMenu(const QString &id) {
     auto *m = new QMenu(window);
     item(m, T("hosts.openConsole"), "terminal", [this, id] { model->showOrOpen(id); });
+    // "Open console" goes back to the one there is: this opens a second one beside it.
+    item(m, T("hosts.anotherConsole"), "terminal", [this, id] { model->openSession(id); })->setEnabled(model->connected(id) > 0);
     item(m, T("hosts.disconnect"), "power", [this, id] { model->disconnectHost(id); })->setEnabled(model->connected(id) > 0);
     m->addSeparator();
     item(m, T("hosts.editMenu"), "edit", [this, id] { editHost(id); });
