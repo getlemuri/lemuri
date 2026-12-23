@@ -238,8 +238,7 @@ void TerminalView::write(const QString &incoming) {
 }
 
 void TerminalView::feed(const QString &text) {
-    QByteArray bytes = text.toUtf8();
-    vterm_input_write(vt, bytes.constData(), size_t(bytes.size()));
+    toScreen(text.toUtf8());
     vterm_screen_flush_damage(screen);
     // New output brings the view back to the bottom, as in every terminal.
     scrolled = 0;
@@ -251,8 +250,12 @@ void TerminalView::feed(const QString &text) {
 
 // ── libvterm callbacks ──
 
-int TerminalView::onDamage(VTermRect, void *self) {
-    static_cast<TerminalView *>(self)->update();
+int TerminalView::onDamage(VTermRect rect, void *self) {
+    auto *t = static_cast<TerminalView *>(self);
+    // The first row erased (clear): what comes there does not go on from the scrollback's last line.
+    if (rect.start_row == 0 && !t->altScreen && !t->filling && !t->scrollback.empty() && t->scrollback.back().wraps
+        && vterm_screen_is_eol(t->screen, VTermPos{0, 0})) t->scrollback.back().wraps = false;
+    t->update();
     return 1;
 }
 
@@ -283,6 +286,7 @@ int TerminalView::onProp(VTermProp prop, VTermValue *value, void *self) {
 
 int TerminalView::onPushLine(int columns, const VTermScreenCell *cells, void *self) {
     auto *t = static_cast<TerminalView *>(self);
+    if (t->filling || t->holding) return 1;
     // Kept without the blank cells at its end (most lines are much shorter than the terminal): a long scrollback
     // then takes a fraction of the memory. A blank cell with a colour of its own (a coloured bar) is kept.
     int used = columns;
@@ -290,6 +294,11 @@ int TerminalView::onPushLine(int columns, const VTermScreenCell *cells, void *se
     while (used > 0 && cells[used - 1].chars[0] == 0 && VTERM_COLOR_IS_DEFAULT_BG(&cells[used - 1].bg) && !cells[used - 1].attrs.reverse) used--;
 #endif
     t->scrollback.emplace_back(cells, cells + used);
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
+    // libvterm has already moved up what it knows of the rows: the first one is now the one under this line. (A wide
+    // character that did not fit leaves the last cell blank.)
+    t->scrollback.back().wraps = used >= columns - 1 && vterm_state_get_lineinfo(vterm_obtain_state(t->vt), 0)->continuation;
+#endif
     t->trimScrollback();
     return 1;
 }
@@ -314,19 +323,27 @@ void TerminalView::setScrollback(int lines) {
 
 int TerminalView::onPopLine(int columns, VTermScreenCell *cells, void *self) {
     auto *t = static_cast<TerminalView *>(self);
-    if (t->scrollback.empty()) return 0;
-    const Line &l = t->scrollback.back();
+    if (t->holding) return 0;
+    if (t->filling ? t->pops >= int(t->filling->size()) : t->scrollback.empty()) return 0;
+    const Line &l = t->filling ? (*t->filling)[t->filling->size() - 1 - size_t(t->pops)] : t->scrollback.back();
     // Past what was kept of it: blank cells in the default colours.
     VTermColor fg, bg;
     vterm_state_get_default_colors(vterm_obtain_state(t->vt), &fg, &bg);
     for (int i = 0; i < columns; i++) {
-        if (i < int(l.size())) cells[i] = l[size_t(i)];
-        else {
+        if (i < int(l.size())) {
+            cells[i] = l[size_t(i)];
+            // A coloured blank (a bar) as a space: libvterm drops the blank ones at the end of a line in a resize.
+            if (cells[i].chars[0] == 0 && (!VTERM_COLOR_IS_DEFAULT_BG(&cells[i].bg) || cells[i].attrs.reverse)) cells[i].chars[0] = ' ';
+        } else {
             cells[i] = VTermScreenCell{};
             cells[i].width = 1;
             cells[i].fg = fg;
             cells[i].bg = bg;
         }
+    }
+    if (t->filling) {
+        t->pops++;
+        return 1;
     }
     t->scrollback.pop_back();
     // A taller screen takes lines back from the scrollback: the view must not stay scrolled past its new top.
@@ -667,10 +684,15 @@ void TerminalView::fit() {
     int c = std::max(2, (width() - PAD_X - SCROLL_BAR) / cellW);
     int r = std::max(1, (height() - PAD_Y - PAD_BOTTOM) / cellH);
     if (c == cols && r == rows) return;
-    cols = c;
-    rows = r;
-    vterm_set_size(vt, rows, cols);
+    changeSize(c, r);
     vterm_screen_flush_damage(screen);
+    hover = NameHit{};
+    linkHover = LinkHit{};
+    linkReady = false;
+    // The matches are on lines that may have moved: found again, once the size is still.
+    matches.clear();
+    current = -1;
+    if (searching()) searchAgain->start();
     emit resized(cols, rows);
     update();
 }

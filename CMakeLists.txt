@@ -65,6 +65,7 @@ add_library(lemuri-ui STATIC
     src/terminal/TabStrip.cpp
     src/terminal/TerminalView.cpp
     src/terminal/TerminalSearch.cpp
+    src/terminal/TerminalReflow.cpp
     src/terminal/TerminalLinks.cpp
     src/terminal/TerminalOsc.cpp
     src/terminal/FilesView.cpp

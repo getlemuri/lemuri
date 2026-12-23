@@ -8,6 +8,10 @@ What changes for users, version by version. The format follows [Keep a Changelog
 - The + beside the tabs always opens a local shell; it used to open another session of the server in view.
   A second terminal of the same server is now in the menu of the host, Open another console.
 
+### Fixed
+- A terminal made narrower and then wider again gets its long lines back: they are broken again at the new width, on
+  the screen and in the scrollback, instead of staying cut. Also when the size changes under vim, less or htop.
+
 ## [0.2.2] - 2026-12-09
 
 ### Added

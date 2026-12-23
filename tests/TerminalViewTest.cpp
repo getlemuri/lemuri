@@ -541,6 +541,176 @@ private slots:
         TerminalView::setScrollback(TerminalView::DEFAULT_SCROLLBACK);
     }
 
+    /** The terminal at this many columns and rows, as when its window changes size. */
+    static void size(TerminalView *t, int cols, int rows) {
+        t->fit();
+        QSize was = t->size(), now(was.width() + (cols - t->cols) * t->cellW, was.height() + (rows - t->rows) * t->cellH);
+        t->resize(now);
+        QResizeEvent e(now, was);
+        QCoreApplication::sendEvent(t, &e);
+        QCOMPARE(t->cols, cols);
+        QCOMPARE(t->rows, rows);
+    }
+
+    /** Every line, scrollback and screen, without the blank rows at the foot. */
+    static QStringList all(TerminalView *t) {
+        QStringList r;
+        for (int i = 0; i < int(t->scrollback.size()) + t->rows; i++) {
+            QString l = t->lineText(i);
+            while (l.endsWith(' ')) l.chop(1);
+            r << l;
+        }
+        while (!r.isEmpty() && r.last().isEmpty()) r.removeLast();
+        return r;
+    }
+
+    static QString longText(int n, int from = 0) {
+        QString s;
+        for (int i = 0; i < n; i++) s += QChar('a' + (from + i) % 26);
+        return s;
+    }
+
+    void narrowThenWideGivesTheLinesBack() {
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 80, 20);
+        QStringList lines;
+        for (int i = 0; i < 60; i++) lines << QString("%1 ").arg(i) + longText(i % 3 ? 70 : 150, i);
+        lines << "$ ";
+        t->write(lines.join("\r\n"));
+        QStringList before = all(t.get());
+        int row = t->cursor.row;
+        for (int w : {79, 40, 13, 31}) size(t.get(), w, 20);
+        QVERIFY(all(t.get()).size() > before.size());
+        QCOMPARE(all(t.get()).join("").remove(' '), lines.join("").remove(' '));
+        QCOMPARE(t->cursor.col, 2);
+        QVERIFY(!t->grab().isNull());
+        size(t.get(), 80, 20);
+        QCOMPARE(all(t.get()), before);
+        QCOMPARE(t->cursor.row, row);
+        // Wider than ever: the long ones whole on one line. What is typed goes after the prompt.
+        size(t.get(), 160, 20);
+        t->write("ls");
+        lines.last() = "$ ls";
+        QCOMPARE(all(t.get()), lines);
+        // Shorter and taller too.
+        size(t.get(), 60, 3);
+        size(t.get(), 160, 30);
+        QCOMPARE(all(t.get()), lines);
+    }
+
+    void fullLinesOfTheirOwnAreNotJoined() {
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 40, 10);
+        QStringList lines{longText(40), longText(40, 3), "", "end"};
+        t->write(lines.join("\r\n"));
+        size(t.get(), 90, 10);
+        QCOMPARE(all(t.get()), lines);
+        // A wrapped line half out of the screen, then clear: the prompt does not go on from it.
+        size(t.get(), 40, 3);
+        t->write("\r\n" + longText(100) + "\x1b[H\x1b[J$ x");
+        size(t.get(), 120, 3);
+        QVERIFY(all(t.get()).contains("$ x"));
+    }
+
+    void afterAClearTheScrollbackStaysAbove() {
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 80, 10);
+        for (int i = 0; i < 30; i++) t->write(QString("old %1\r\n").arg(i));
+        t->write("\x1b[H\x1b[J$ ");
+        size(t.get(), 30, 10);
+        size(t.get(), 100, 14);
+        QCOMPARE(t->cursor.row, 0);
+        QCOMPARE(t->cursor.col, 2);
+    }
+
+    void theCursorWaitingAtTheEdgeAndWideCharactersSurvive() {
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 20, 5);
+        t->write(longText(20));  // the line is full: the next character goes on the next line
+        size(t.get(), 30, 5);
+        t->write("XY");
+        QCOMPARE(all(t.get()), QStringList{longText(20) + "XY"});
+        size(t.get(), 11, 5);
+        t->write("Z");
+        size(t.get(), 40, 5);
+        QCOMPARE(all(t.get()), QStringList{longText(20) + "XYZ"});
+        size(t.get(), 23, 5);
+        t->write("!");
+        size(t.get(), 40, 5);
+        QCOMPARE(all(t.get()), QStringList{longText(20) + "XYZ!"});
+        // Wide characters are never cut in half.
+        t->write("\r\n" + QString::fromUtf8("日本語日本語日本語"));
+        for (int w : {5, 7, 2, 9, 40}) size(t.get(), w, 5);
+        std::vector<int> colOf;
+        QCOMPARE(t->lineColumns(int(t->scrollback.size()) + t->cursor.row, colOf).trimmed(), QString::fromUtf8("日本語日本語日本語"));
+    }
+
+    void aLineTallerThanTheScreenDoesNotStopTheApp() {
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 80, 10);
+        t->write("$ " + longText(700));
+        for (int w : {10, 3, 200, 2, 80}) size(t.get(), w, w % 3 + 1);
+        size(t.get(), 80, 10);
+        QCOMPARE(all(t.get()).join(""), "$ " + longText(700));
+    }
+
+    void underAFullScreenProgramTheShellKeepsItsLines() {
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 80, 10);
+        QStringList lines;
+        for (int i = 0; i < 25; i++) lines << QString("%1 ").arg(i) + longText(75, i);
+        lines << "$ vim";
+        t->write(lines.join("\r\n") + "\r\n\x1b[?10");
+        t->write("49h\x1b[Hinside vim");
+        lines << "$";
+        for (int w : {30, 12, 50}) size(t.get(), w, 6);
+        QVERIFY(t->whereIs("inside vim").x() >= 0);
+        size(t.get(), 100, 12);
+        t->write("bye\x1b[?1049l$ ");
+        QCOMPARE(all(t.get()), lines);
+        // At another size on the way out.
+        t->write("\x1b[?1049hvim");
+        size(t.get(), 40, 12);
+        t->write("\x1b[?1049lx");
+        size(t.get(), 100, 12);
+        lines.last() = "$ x";
+        QCOMPARE(all(t.get()), lines);
+    }
+
+    void aSizeInTheMiddleOfASequenceDoesNotBreakIt() {
+        for (const QString &seq : {QString("\x1b[1;31m"), QString("\x1b]0;a title\x1b\\"), QString("\x1b(B"), QString("\x1b]0;other\a")})
+            for (int cut = 1; cut < seq.size(); cut++) {
+                std::unique_ptr<TerminalView> t(with({"one "}));
+                t->write(seq.left(cut));
+                size(t.get(), 50, 10);
+                t->write(seq.mid(cut) + "two");
+                QCOMPARE(all(t.get()), QStringList{"one two"});
+            }
+    }
+
+    void aSavedCursorPastTheEdgeComesBackInside() {
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 80, 20);
+        t->write("\x1b[3;18r\x1b[20;70H\x1b" "7");
+        size(t.get(), 30, 2);
+        t->write("\x1b" "8x\r\ny\r\nz");
+        QVERIFY(t->cursor.row < 2 && t->cursor.col < 30);
+        QCOMPARE(all(t.get()).last(), QString("z"));
+    }
+
+    void linksAndColouredBarsFollowTheirText() {
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 60, 10);
+        t->write(longText(50) + "\x1b]8;;https://example.org\a the link\x1b]8;;\a\r\n\x1b[44m\x1b[K\x1b[0m\r\n$ ");
+        size(t.get(), 30, 10);
+        QCOMPARE(t->linkAt(Point{1, 22}).url, QString("https://example.org"));
+        size(t.get(), 60, 10);
+        QCOMPARE(t->linkAt(Point{0, 52}).url, QString("https://example.org"));
+        QVERIFY(t->linkAt(Point{0, 40}).url.isEmpty());
+        VTermScreenCell bar = t->cellAt(1, 59);
+        QVERIFY(!VTERM_COLOR_IS_DEFAULT_BG(&bar.bg));
+    }
+
     void aProgramNeverReachesTheClipboard() {
         std::unique_ptr<TerminalView> t(with({"tmux"}));
         t->show();

@@ -1,0 +1,302 @@
+#include "terminal/TerminalView.h"
+
+#include <QTimer>
+
+#include <algorithm>
+#include <cstring>
+
+// A new size: the lines the terminal had broken at its edge are joined and broken again at the new one, on the screen
+// and in the scrollback. libvterm alone cuts them, for good; its own reflow leaves the scrollback as it is, and can
+// abort the app (a long line in a short terminal) or read outside its buffer.
+
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
+
+namespace {
+
+/** A cell kept as blank by libvterm: one with no text; the second half of a wide character is not. */
+bool blank(const VTermScreenCell &c) { return c.chars[0] == 0; }
+
+/**
+ * The scrolling region and the side margins are let go at a new size, as in xterm: libvterm keeps them past the edge
+ * of a smaller screen, and then writes outside its memory. Programs set them again.
+ */
+const QByteArray NO_REGION = "\x1b[?69l\x1b[r";
+
+}  // namespace
+
+void TerminalView::trimBlank(Line &l) {
+    while (!l.empty() && blank(l.back()) && VTERM_COLOR_IS_DEFAULT_BG(&l.back().bg) && !l.back().attrs.reverse) l.pop_back();
+}
+
+TerminalView::Screenful TerminalView::takeScreen() {
+    Screenful s;
+    VTermState *state = vterm_obtain_state(vt);
+    vterm_state_get_cursorpos(state, &s.cursor);
+    s.cols = cols;
+    s.rows = rows;
+    s.lines.resize(size_t(rows));
+    for (int row = 0; row < rows; row++) {
+        Line &l = s.lines[size_t(row)];
+        l.resize(size_t(cols));
+        for (int col = 0; col < cols; col++) vterm_screen_get_cell(screen, VTermPos{row, col}, &l[size_t(col)]);
+        trimBlank(l);
+        l.wraps = row + 1 < rows && vterm_state_get_lineinfo(state, row + 1)->continuation;
+    }
+    s.joined = !scrollback.empty() && scrollback.back().wraps && vterm_state_get_lineinfo(state, 0)->continuation;
+    // The links whose text was written over are gone: after the reflow it could not be told any more.
+    for (const Link &l : links) {
+        Point from{int(l.fromLine - dropped), l.fromCol}, to{int(l.toLine - dropped), l.toCol};
+        if (from.line >= 0 && textBetween(from, to) == l.text) s.links.push_back(l);
+    }
+    return s;
+}
+
+void TerminalView::fill(const std::vector<Line> &lines, VTermPos at) {
+    VTermState *state = vterm_obtain_state(vt);
+    auto put = [this](const QByteArray &b) { vterm_input_write(vt, b.constData(), size_t(b.size())); };
+    auto go = [&](int row, int col) {
+        QByteArray to = "\x1b[" + QByteArray::number(row + 1) + ";" + QByteArray::number(col + 1) + "H";
+        put(to);
+        VTermPos p;
+        vterm_state_get_cursorpos(state, &p);
+        if (p.row == row && p.col == col) return;
+        put("\x1b[?6l" + to);  // a program had the cursor count from its scrolling region
+    };
+    int before = 0, unused = 0;
+    vterm_get_size(vt, &before, &unused);
+    // libvterm writes whole cells in one way only: the lines it takes back from the scrollback when it grows. So it
+    // grows by a whole screen, which comes in over the old one; the old one is erased, and the room it took goes.
+    put("\x18");  // a sequence cut in half is dropped here, and written again at the end
+    pops = 0;
+    filling = &lines;
+    vterm_set_size(vt, before, cols);
+    vterm_set_size(vt, before + rows, cols);
+    put(NO_REGION);
+    go(rows, 0);
+    put("\x1b[J");
+    go(at.row, at.col);
+    vterm_set_size(vt, rows, cols);
+    filling = nullptr;
+    go(at.row, at.col);
+    for (int row = 0; row < rows; row++) {
+        // libvterm forgets at every resize which lines go on from the one above; it has no call to say it again.
+        auto *info = const_cast<VTermLineInfo *>(vterm_state_get_lineinfo(state, row));
+        info->continuation = row > 0 ? lines[size_t(row) - 1].wraps : !scrollback.empty() && scrollback.back().wraps;
+    }
+    put(unfinished);
+}
+
+void TerminalView::reflow(Screenful s) {
+    std::vector<Line> old;
+    old.reserve(scrollback.size() + s.lines.size());
+    const int oldTop = int(scrollback.size());
+    const int view = oldTop - scrolled;
+    for (Line &l : scrollback) old.push_back(std::move(l));
+    if (oldTop > 0) old.back().wraps = s.joined;
+    for (Line &l : s.lines) old.push_back(std::move(l));
+
+    // The blank rows under the text and the cursor are room, not lines.
+    const int cursorLine = oldTop + s.cursor.row;
+    int used = int(old.size());
+    while (used - 1 > cursorLine && old[size_t(used) - 1].empty()) used--;
+    const bool room = used < int(old.size());
+    old.resize(size_t(used));
+    old.back().wraps = false;
+
+    // Where each old line starts in its whole line, and the first new line of that one; where each new line starts.
+    std::vector<int> offset(old.size()), first(old.size()), starts;
+    std::vector<Line> now;
+    now.reserve(old.size());
+    for (size_t i = 0; i < old.size();) {
+        size_t end = i;
+        int length = 0;
+        const int head = int(now.size());
+        for (;; end++) {
+            offset[end] = length;
+            first[end] = head;
+            length += int(old[end].size());
+            if (!old[end].wraps) break;
+        }
+        end++;
+        if (end == i + 1 && length <= cols) {
+            now.push_back(std::move(old[i]));  // most lines: as they are
+            starts.push_back(0);
+        } else {
+            Line whole = std::move(old[i]);
+            whole.reserve(size_t(length));
+            for (size_t k = i + 1; k < end; k++) whole.insert(whole.end(), old[k].begin(), old[k].end());
+            int at = 0;
+            do {
+                int to = std::min(at + cols, length);
+                // A wide character is not cut in half: it goes whole on the next line.
+                if (to < length && to - at > 1 && whole[size_t(to) - 1].width == 2) to--;
+                Line part;
+                part.assign(whole.begin() + at, whole.begin() + to);
+                part.wraps = to < length;
+                now.push_back(std::move(part));
+                starts.push_back(at);
+                at = to;
+            } while (at < length);
+        }
+        // The cursor just after a text that fills its last line: at the start of the next one.
+        if (cursorLine >= int(i) && cursorLine < int(end) && offset[size_t(cursorLine)] + s.cursor.col == length && length - starts.back() == cols) {
+            now.back().wraps = true;
+            now.push_back(Line{});
+            starts.push_back(length);
+        }
+        i = end;
+    }
+
+    const int total = int(now.size());
+    auto moved = [&](Point p) -> Point {
+        if (p.line < 0) return p;
+        if (p.line >= used) return {total + p.line - used, p.col};
+        int at = offset[size_t(p.line)] + p.col, line = first[size_t(p.line)];
+        while (line + 1 < total && starts[size_t(line) + 1] > 0 && starts[size_t(line) + 1] <= at) line++;
+        return {line, at - starts[size_t(line)]};
+    };
+
+    Point cursorAt = moved({cursorLine, s.cursor.col});
+    // With room under the text (after a clear) the screen starts where it did; otherwise its foot stays at the foot.
+    int top = room ? moved({oldTop, 0}).line : total - rows;
+    top = std::max({top, total - rows, 0});
+    top = std::min(top, cursorAt.line);
+
+    auto movedLink = [&](Link l) {
+        Point from = moved({int(l.fromLine - dropped), l.fromCol}), to = moved({int(l.toLine - dropped), l.toCol});
+        l.fromLine = from.line + dropped;
+        l.fromCol = from.col;
+        l.toLine = to.line + dropped;
+        l.toCol = to.col;
+        return l;
+    };
+    links.clear();
+    for (const Link &l : s.links) links.push_back(movedLink(l));
+    if (linkOpen) opening = movedLink(opening);
+    selStart = moved(selStart);
+    selEnd = moved(selEnd);
+    int viewAt = moved({view, 0}).line;
+
+    // Not trimmed to the setting here: a terminal narrow for a moment would lose its oldest lines.
+    scrollback.assign(std::make_move_iterator(now.begin()), std::make_move_iterator(now.begin() + top));
+    std::vector<Line> shown(std::make_move_iterator(now.begin() + top), std::make_move_iterator(now.begin() + std::min(total, top + rows)));
+    shown.resize(size_t(rows));
+    scrolled = scrolled > 0 ? std::clamp(top - viewAt, 0, top) : 0;
+    fill(shown, VTermPos{cursorAt.line - top, std::clamp(cursorAt.col, 0, cols - 1)});
+
+    for (Link &l : links) l.text = textBetween({int(l.fromLine - dropped), l.fromCol}, {int(l.toLine - dropped), l.toCol});
+}
+
+void TerminalView::changeSize(int newCols, int newRows) {
+    if (altScreen) {
+        // A full screen program draws itself again. The shell's screen, underneath, waits as it was (see feed()).
+        cols = newCols;
+        rows = newRows;
+        holding = below.has_value();
+        vterm_set_size(vt, rows, cols);
+        holding = false;
+        VTermPos p;
+        vterm_state_get_cursorpos(vterm_obtain_state(vt), &p);
+        QByteArray b = "\x18" + NO_REGION + "\x1b[" + QByteArray::number(p.row + 1) + ";" + QByteArray::number(p.col + 1) + "H" + unfinished;
+        vterm_input_write(vt, b.constData(), size_t(b.size()));
+        return;
+    }
+    below.reset();
+    Screenful s = takeScreen();
+    // The cursor on the last column may be waiting to go to the next line: libvterm tells only when it gets wider.
+    const std::vector<Line> none;
+    filling = &none;
+    vterm_set_size(vt, rows, cols + 1);
+    filling = nullptr;
+    VTermPos p;
+    vterm_state_get_cursorpos(vterm_obtain_state(vt), &p);
+    s.cursor.col = p.col;
+    cols = newCols;
+    rows = newRows;
+    reflow(std::move(s));
+}
+
+#else
+
+// libvterm 0.1 (Debian 12) does not say which lines go on from the one above: they stay as libvterm leaves them.
+void TerminalView::changeSize(int newCols, int newRows) {
+    cols = newCols;
+    rows = newRows;
+    vterm_set_size(vt, rows, cols);
+}
+
+#endif
+
+QByteArray TerminalView::unfinishedOf(const QByteArray &b) {
+    const qsizetype n = b.size();
+    for (qsizetype i = b.indexOf('\x1b'); i >= 0 && i < n; i = b.indexOf('\x1b', i)) {
+        const qsizetype start = i++;
+        if (i >= n) return b.mid(start);
+        const char c = b[i];
+        if (c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_') {
+            // A string: up to BEL or ESC \, or dropped by CAN, SUB or another sequence.
+            for (i++; i < n && b[i] != '\a' && b[i] != '\x18' && b[i] != '\x1a' && b[i] != '\x1b'; i++) {}
+            if (i >= n || (b[i] == '\x1b' && i + 1 >= n)) return b.mid(start);
+            if (b[i] == '\x1b' && b[i + 1] == '\\') i += 2;
+        } else {
+            const char last = c == '[' ? '\x3f' : '\x2f';
+            if (c == '[') i++;
+            while (i < n && b[i] >= '\x20' && b[i] <= last) i++;
+            if (i >= n) return b.mid(start);
+            if (b[i] != '\x1b') i++;
+        }
+    }
+    return {};
+}
+
+void TerminalView::toScreen(const QByteArray &bytes) {
+    const QByteArray all = unfinished + bytes;
+    qsizetype done = unfinished.size();
+    // Up to there. A saved cursor put back (ESC 8, the end of vim) may be past the edge of a screen made smaller since:
+    // libvterm would then write outside its memory, so it is brought back inside before anything else.
+    auto put = [&](qsizetype upTo) {
+        while (done < upTo) {
+            qsizetype end = upTo;
+            for (const char *back : {"\x1b" "8", "\x1b[?1048l", "\x1b[?1049l"}) {
+                const qsizetype length = qsizetype(strlen(back)), at = all.indexOf(back, std::max<qsizetype>(0, done - length + 1));
+                if (at >= 0) end = std::min(end, at + length);
+            }
+            vterm_input_write(vt, all.constData() + done, size_t(end - done));
+            done = end;
+            VTermPos p;
+            vterm_state_get_cursorpos(vterm_obtain_state(vt), &p);
+            cursor = p;  // libvterm does not always tell when it brings it back itself
+            if (p.row < rows && p.col < cols) continue;
+            QByteArray to = "\x1b[" + QByteArray::number(std::min(p.row, rows - 1) + 1) + ";" + QByteArray::number(std::min(p.col, cols - 1) + 1) + "H";
+            vterm_input_write(vt, to.constData(), size_t(to.size()));
+        }
+    };
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
+    // A full screen program comes (vim, less, htop): the shell's screen is kept, for a change of size meanwhile. When it
+    // goes, that screen comes back at the size of now, before the shell writes on it.
+    static const QByteArray SWITCH = "\x1b[?104";
+    for (qsizetype i = all.indexOf(SWITCH); i >= 0; i = all.indexOf(SWITCH, i + 1)) {
+        const qsizetype end = i + SWITCH.size() + 2;
+        if (end > all.size()) break;
+        const char mode = all[end - 2], how = all[end - 1];
+        if ((mode != '7' && mode != '9') || (how != 'h' && how != 'l')) continue;
+        if (how == 'h') {
+            put(i);
+            if (!altScreen) below = takeScreen();
+        }
+        put(end);
+        if (how == 'l' && !altScreen && below) {
+            Screenful s = std::move(*below);
+            below.reset();
+            if (s.cols != cols || s.rows != rows) {
+                unfinished.clear();
+                selStart = selEnd = Point{};
+                reflow(std::move(s));
+            }
+        }
+    }
+#endif
+    put(all.size());
+    unfinished = unfinishedOf(all);
+    if (unfinished.size() > 65536) unfinished.clear();  // a picture or the like: not worth keeping
+}

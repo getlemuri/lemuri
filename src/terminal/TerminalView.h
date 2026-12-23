@@ -7,6 +7,7 @@
 #include <QWidget>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <vector>
 
 class QLabel;
@@ -153,7 +154,11 @@ private:
     /** The folder the shell last announced; forgotten when a command is run, until the next prompt says it again. */
     QString shellFolder;
     QString oscTail;
-    using Line = std::vector<VTermScreenCell>;
+    /** A line kept, without the blank cells at its end; `wraps`: the one under it goes on from it, broken at the edge. */
+    struct Line : std::vector<VTermScreenCell> {
+        using std::vector<VTermScreenCell>::vector;
+        bool wraps = false;
+    };
     /** A point of the text: line counted from the oldest kept one (scrollback first, then the screen), column. */
     struct Point {
         int line = 0, col = 0;
@@ -256,6 +261,34 @@ private:
         QString url, text;
     };
     std::deque<Link> links;
+
+    // ── A new size (TerminalReflow.cpp) ──
+    /** The shell's screen as it was: its lines, its cursor, its links; `joined`: its first line goes on from the scrollback. */
+    struct Screenful {
+        int cols = 0, rows = 0;
+        std::vector<Line> lines;
+        bool joined = false;
+        VTermPos cursor{0, 0};
+        std::deque<Link> links;
+    };
+    static void trimBlank(Line &l);
+    Screenful takeScreen();
+    void changeSize(int newCols, int newRows);
+    /** The scrollback and `s`, broken again at the columns of now. */
+    void reflow(Screenful s);
+    /** The whole screen written anew, one line for each row, with the cursor there. */
+    void fill(const std::vector<Line> &lines, VTermPos at);
+    /** While fill() runs: the lines libvterm takes back, from the last one, and how many it took. */
+    const std::vector<Line> *filling = nullptr;
+    int pops = 0;
+    /** The shell's screen while a full screen program covers it; `holding`: resized meanwhile, nothing goes to the scrollback. */
+    std::optional<Screenful> below;
+    bool holding = false;
+    /** The start of an escape sequence whose end has not arrived: a new size in between must not lose it. */
+    QByteArray unfinished;
+    static QByteArray unfinishedOf(const QByteArray &bytes);
+    void toScreen(const QByteArray &bytes);
+
     /** The OSC 8 being read (it may come in pieces), and the link opened and not closed yet. */
     QByteArray oscPiece;
     bool linkOpen = false;
