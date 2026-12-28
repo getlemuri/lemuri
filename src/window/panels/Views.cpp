@@ -1123,7 +1123,12 @@ void ConsoleView::build(QWidget *extra) {
     connect(strip, &TabStrip::plusClicked, this, [this] { this->model->openLocal(); });
     connect(model, &Model::sessionsChanged, this, &ConsoleView::rebuild);
     connect(model, &Model::sessionChanged, this, &ConsoleView::refreshStrip);
-    if (ghost) connect(model, &Model::positionChanged, this, &ConsoleView::rebuild);
+    // Another tab of the same host is the same page for the window, which leaves this console in place: it shows the
+    // tab by itself. For any other position the window puts another page here.
+    connect(model, &Model::positionChanged, this, [this] {
+        const Position &p = this->model->position();
+        if (ghost || (p.kind == Position::HostItem && p.item == "console" && p.key == this->hostId)) rebuild();
+    });
     rebuild();
 }
 

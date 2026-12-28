@@ -9,6 +9,8 @@ What changes for users, version by version. The format follows [Keep a Changelog
   A second terminal of the same server is now in the menu of the host, Open another console.
 
 ### Fixed
+- With two tabs of the same host, or two local shells, a click on the other tab lit it but left the terminal
+  of the previous one in view. It now shows its own.
 - A terminal made narrower and then wider again gets its long lines back: they are broken again at the new width, on
   the screen and in the scrollback, instead of staying cut. Also when the size changes under vim, less or htop.
 - A program or a server could freeze Lemuri, or close it, with the sequence that repeats a character (CSI b).

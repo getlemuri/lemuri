@@ -286,6 +286,27 @@ private slots:
         QCOMPARE(inView(), model->tabs().last());
     }
 
+    void aClickOnATabOfTheSameHostShowsItsTerminal() {
+        Session *first = model->openLocal();
+        QWidget window;
+        Actions actions(model, &window);
+        ConsoleView console(model, &actions, Host::LOCAL);
+        auto *strip = console.findChild<TabStrip *>();
+        emit strip->plusClicked();
+        Session *second = model->tabs().last();
+        QVERIFY(second != first);
+        QTRY_VERIFY(connected(first) && connected(second));
+        QVERIFY(console.isAncestorOf(second->view));
+        // The position is the same, the local console: only the tab in view changes.
+        emit strip->currentChanged(0);
+        QCOMPARE(inView(), first);
+        QVERIFY(console.isAncestorOf(first->view));
+        QVERIFY(!console.isAncestorOf(second->view));
+        emit strip->currentChanged(1);
+        QVERIFY(console.isAncestorOf(second->view));
+        QVERIFY(!console.isAncestorOf(first->view));
+    }
+
     void exitInALocalTabClosesIt() {
         Session *l = model->openLocal();
         Session *a = model->openSession("h1");
