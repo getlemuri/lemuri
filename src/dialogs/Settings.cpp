@@ -724,6 +724,13 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
     c.scrollback->setGroupSeparatorShown(true);
     c.scrollback->setSuffix(" " + T("settings.terminalScrollback.lines"));
     c.scrollback->setValue(ui["terminalScrollback"].toString().toInt() > 0 ? ui["terminalScrollback"].toString().toInt() : TerminalView::DEFAULT_SCROLLBACK);
+    // What that takes with every line full, 140 columns wide: said beside it, since each open terminal takes its own.
+    auto *memory = Ui::faint(QString());
+    auto estimate = [memory](int lines) {
+        memory->setText(T("settings.terminalScrollback.memory", QString::number(std::max<qint64>(1, qint64(lines) * 140 * qint64(sizeof(VTermScreenCell)) / 1000000))));
+    };
+    estimate(c.scrollback->value());
+    QObject::connect(c.scrollback, &QSpinBox::valueChanged, memory, estimate);
     c.currentLine = new QCheckBox(T("settings.terminalCurrentLine"));
     c.currentLine->setChecked(ui["terminalCurrentLine"].toString("true") != "false");
     // The picker starts from the colour in use: the chosen one, or the theme's.
@@ -749,7 +756,7 @@ QWidget *appearancePage(const QJsonObject &ui, Choices &c) {
                               {T("settings.terminalSize"), c.size},
                               {T("settings.terminalBg"), c.bg},
                               {T("settings.terminalFg"), line({c.fg, themeColours})},
-                              {T("settings.terminalScrollback"), c.scrollback},
+                              {T("settings.terminalScrollback"), line({c.scrollback, memory})},
                               {QString(), c.currentLine}});
     // The theme changes at once, the language at the next start: said beside it.
     // The commands: the column of icons on the left, or a menu bar at the top as most programs have.

@@ -128,6 +128,10 @@ protected:
         QWidget::focusInEvent(e);
         emit focused();
     }
+    void focusOutEvent(QFocusEvent *) override;
+    /** What an input method makes (Chinese, Japanese, dead keys, Compose): the text it settles on goes to the shell. */
+    void inputMethodEvent(QInputMethodEvent *) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     void leaveEvent(QEvent *) override;
     void wheelEvent(QWheelEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
@@ -202,6 +206,18 @@ private:
     void scrollTo(double y);
     /** The oldest lines dropped past the setting's number. */
     void trimScrollback();
+    /** Output arrived while the view was scrolled back: the button that goes to the bottom says so. */
+    bool unseen = false;
+    /** That button: where it is (empty if none), and drawing it. */
+    QRect bottomRect() const;
+    void paintBottom(QPainter &p);
+    /** That many of the oldest lines are gone: the selection and the matches stay on their text. */
+    void follow(qint64 gone);
+
+    /** The text an input method is still making, drawn at the cursor. */
+    QString composing;
+    QRect cursorRect() const;
+    void paintComposing(QPainter &p);
 
     /**
      * The mouse of a program that asked for it (htop, mc, vim with mouse=a, tmux): libvterm says which reports it wants

@@ -238,10 +238,18 @@ void TerminalView::write(const QString &incoming) {
 }
 
 void TerminalView::feed(const QString &text) {
+    // Scrolled back, the view stays on the lines being read while new ones come in below. Not under a full screen
+    // program, which is all on the screen.
+    const bool reading = scrolled > 0 && !altScreen;
+    const qint64 gone = dropped, top = dropped + firstShownLine();
+    const VTermPos was = cursor;
     toScreen(text.toUtf8());
     vterm_screen_flush_damage(screen);
-    // New output brings the view back to the bottom, as in every terminal.
-    scrolled = 0;
+    follow(dropped - gone);
+    const int sb = int(scrollback.size());
+    scrolled = reading && !altScreen ? int(std::clamp<qint64>(dropped + sb - top, 0, sb)) : 0;
+    unseen = scrolled > 0;
+    if (hasFocus() && (was.row != cursor.row || was.col != cursor.col)) updateMicroFocus();
     hover = NameHit{};
     linkHover = LinkHit{};
     linkReady = false;
@@ -313,10 +321,22 @@ void TerminalView::trimScrollback() {
     if (trimmed) scrolled = std::min(scrolled, int(scrollback.size()));
 }
 
+void TerminalView::follow(qint64 gone) {
+    if (gone <= 0) return;
+    for (Point *p : {&selStart, &selEnd}) *p = p->line < gone ? Point{} : Point{int(p->line - gone), p->col};
+    if (matches.empty()) return;
+    auto kept = std::find_if(matches.begin(), matches.end(), [gone](const Match &m) { return m.line >= gone; });
+    current = std::max(-1, current - int(kept - matches.begin()));
+    matches.erase(matches.begin(), kept);
+    for (Match &m : matches) m.line -= int(gone);
+}
+
 void TerminalView::setScrollback(int lines) {
     maxScrollback = std::clamp(lines, MIN_SCROLLBACK, MAX_SCROLLBACK);
     for (TerminalView *t : std::as_const(terminals)) {
+        const qint64 gone = t->dropped;
         t->trimScrollback();
+        t->follow(t->dropped - gone);
         t->update();
     }
 }
@@ -490,7 +510,9 @@ void TerminalView::paintEvent(QPaintEvent *) {
         int y = PAD_Y + (hover.line - top) * cellH + ascent + 2;
         p.fillRect(QRect(PAD_X + hover.from * cellW, y, (hover.to - hover.from) * cellW, 1), FOREGROUND);
     }
+    paintComposing(p);
     paintScrollBar(p);
+    paintBottom(p);
     paintStall(p);
     paintEnded(p);
 }
@@ -639,6 +661,79 @@ void TerminalView::paintEnded(QPainter &p) {
     p.restore();
 }
 
+QRect TerminalView::bottomRect() const {
+    if (!unseen || scrolled == 0) return {};
+    QFont f = QApplication::font();
+    f.setPixelSize(12);
+    constexpr int h = 24, band = 26;
+    const int w = QFontMetrics(f).horizontalAdvance(T("terminal.newOutput")) + 24;
+    // Above the band of a server that does not answer, or of a lost connection.
+    return QRect((width() - SCROLL_BAR - w) / 2, height() - band - h - 6, w, h);
+}
+
+void TerminalView::paintBottom(QPainter &p) {
+    if (scrolled == 0) unseen = false;
+    const QRect r = bottomRect();
+    if (r.isEmpty()) return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(Theme::ok, 1));
+    p.setBrush(Theme::tip);
+    p.drawRoundedRect(QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+    QFont f = QApplication::font();
+    f.setPixelSize(12);
+    p.setFont(f);
+    p.setPen(Theme::tipText);
+    p.drawText(r, Qt::AlignCenter, T("terminal.newOutput"));
+    p.restore();
+}
+
+// ── Input methods ──
+
+QRect TerminalView::cursorRect() const {
+    const int row = cursor.row + scrolled;
+    return QRect(PAD_X + cursor.col * cellW, PAD_Y + row * cellH, cellW, cellH);
+}
+
+void TerminalView::focusOutEvent(QFocusEvent *e) {
+    QWidget::focusOutEvent(e);
+    composing.clear();
+    update();
+}
+
+void TerminalView::inputMethodEvent(QInputMethodEvent *e) {
+    e->accept();
+    composing = ended() ? QString() : e->preeditString();
+    if (!ended() && !e->commitString().isEmpty()) {
+        scrolled = 0;
+        for (char32_t c : e->commitString().toUcs4())
+            if (c >= 0x20 && !(c >= 0x7f && c < 0xa0)) vterm_keyboard_unichar(vt, uint32_t(c), VTERM_MOD_NONE);
+    }
+    if (!composing.isEmpty()) scrolled = 0;
+    update();
+}
+
+QVariant TerminalView::inputMethodQuery(Qt::InputMethodQuery query) const {
+    // Where the candidates open; and no guessing: what is typed here are commands.
+    if (query == Qt::ImCursorRectangle) return cursorRect();
+    if (query == Qt::ImHints) return int(Qt::ImhNoPredictiveText | Qt::ImhNoAutoUppercase);
+    return QWidget::inputMethodQuery(query);
+}
+
+void TerminalView::paintComposing(QPainter &p) {
+    if (composing.isEmpty()) return;
+    p.setFont(font);
+    const int w = std::max(cellW, QFontMetrics(font).horizontalAdvance(composing));
+    QRect r = cursorRect();
+    // Whole in view, even with the cursor near the right edge.
+    r.moveLeft(std::max(PAD_X, std::min(r.left(), width() - SCROLL_BAR - w)));
+    r.setWidth(w);
+    p.fillRect(r, BACKGROUND);
+    p.setPen(FOREGROUND);
+    p.drawText(r.left(), r.top() + ascent, composing);
+    p.fillRect(QRect(r.left(), r.top() + ascent + 2, w, 1), FOREGROUND);
+}
+
 QRectF TerminalView::thumb() const {
     QRectF track = scrollTrack();
     double total = double(scrollback.size()) + rows;
@@ -754,7 +849,10 @@ void TerminalView::keyPressEvent(QKeyEvent *e) {
 
     if (ended()) {
         // Nothing typed goes anywhere: Enter connects again.
-        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) emit reconnectRequested();
+        if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+            scrolled = 0;
+            emit reconnectRequested();
+        }
         return;
     }
     VTermModifier mod = modifiers(m);
@@ -883,6 +981,11 @@ void TerminalView::mousePressEvent(QMouseEvent *e) {
         emit reconnectRequested();
         return;
     }
+    if (e->button() == Qt::LeftButton && bottomRect().contains(e->pos())) {
+        scrolled = 0;
+        update();
+        return;
+    }
     pressedLink.clear();
     if (e->button() == Qt::LeftButton && (e->modifiers() & Qt::ControlModifier)) {
         LinkHit h = linkAt(pointAt(e->pos()));
@@ -959,7 +1062,7 @@ void TerminalView::mouseMoveEvent(QMouseEvent *e) {
             hover = h;
             update();
         }
-        Qt::CursorShape shape = onBar || h.line >= 0 ? Qt::PointingHandCursor : Qt::IBeamCursor;
+        Qt::CursorShape shape = onBar || h.line >= 0 || bottomRect().contains(e->pos()) ? Qt::PointingHandCursor : Qt::IBeamCursor;
         if (QWidget::cursor().shape() != shape) setCursor(shape);
     }
     if (!selecting) return;

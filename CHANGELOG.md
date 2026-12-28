@@ -4,11 +4,19 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+- Input methods write in the terminal: Chinese, Japanese and Korean, and what a dead key, Compose or an emoji picker
+  makes through them. What is being composed shows at the cursor.
+- Settings › Appearance says how much memory the scrollback may take for each terminal.
+
 ### Changed
+- A terminal scrolled back stays where it is while new output arrives (tail -f, a build, docker logs -f), with a button
+  "New output" that goes to the bottom, as typing does. The search stays on its match too.
 - The + beside the tabs always opens a local shell; it used to open another session of the server in view.
   A second terminal of the same server is now in the menu of the host, Open another console.
 
 ### Fixed
+- With the scrollback full, the selection and the matches of a search no longer slide off their text as lines go.
 - With two tabs of the same host, or two local shells, a click on the other tab lit it but left the terminal
   of the previous one in view. It now shows its own.
 - A terminal made narrower and then wider again gets its long lines back: they are broken again at the new width, on

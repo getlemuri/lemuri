@@ -369,6 +369,83 @@ private slots:
         QCOMPARE(t->current, 0);
     }
 
+    void theViewStaysWhereItIsReadWhileOutputComes() {
+        QStringList lines;
+        for (int i = 0; i < 300; i++) lines << "line " + QString::number(i);
+        std::unique_ptr<TerminalView> t(with(lines));
+        t->scrolled = 200;
+        const QString first = t->lineText(t->firstShownLine());
+        QVERIFY(t->bottomRect().isEmpty());
+        t->write("\r\nnew\r\nnewer\r\nnewest");
+        QCOMPARE(t->scrolled, 203);
+        QCOMPARE(t->lineText(t->firstShownLine()), first);
+        // The button over the terminal goes back to the bottom, and stays away until there is more to see.
+        QVERIFY(!t->bottomRect().isEmpty());
+        QTest::mouseClick(t.get(), Qt::LeftButton, {}, t->bottomRect().center());
+        QCOMPARE(t->scrolled, 0);
+        t->grab();
+        t->scrolled = 10;
+        QVERIFY(t->bottomRect().isEmpty());
+        // A key typed goes back too; so does a full screen program.
+        QTest::keyClick(t.get(), Qt::Key_A);
+        QCOMPARE(t->scrolled, 0);
+        t->scrolled = 10;
+        t->write("\x1b[?1049h");
+        QCOMPARE(t->scrolled, 0);
+        // At the bottom, the output is followed.
+        t->write("\x1b[?1049l\r\nlast");
+        QCOMPARE(t->scrolled, 0);
+    }
+
+    void linesLeavingAFullScrollbackMoveNothingInView() {
+        TerminalView::setScrollback(TerminalView::MIN_SCROLLBACK);
+        QStringList lines;
+        for (int i = 0; i < TerminalView::MIN_SCROLLBACK + 100; i++) lines << "line " + QString::number(i);
+        std::unique_ptr<TerminalView> t(with(lines));
+        t->scrolled = 300;
+        const int at = t->firstShownLine();
+        const QString first = t->lineText(at);
+        t->selStart = {at, 0};
+        t->selEnd = {at, 9};
+        const QString selected = t->textBetween(t->selStart, t->selEnd);
+        t->openSearch();
+        t->searchField->setText(first.trimmed());
+        QCOMPARE(int(t->matches.size()), 1);
+        const int view = t->scrolled;
+        const QString shown = t->lineText(t->firstShownLine());
+        for (int i = 0; i < 20; i++) {
+            t->write("\r\nmore");
+            QCOMPARE(t->scrolled, view + i + 1);
+            QCOMPARE(t->lineText(t->firstShownLine()), shown);
+            QCOMPARE(t->textBetween(t->selStart, t->selEnd), selected);
+            QCOMPARE(t->lineText(t->matches[0].line), first);
+        }
+        // Read until its lines are dropped: the oldest ones left, nothing outside the scrollback.
+        for (int i = 0; i < TerminalView::MIN_SCROLLBACK + 50; i++) t->write("\r\nflood");
+        QCOMPARE(t->scrolled, int(t->scrollback.size()));
+        QCOMPARE(t->current, -1);
+        QVERIFY(!t->hasSelection());
+        t->grab();
+        TerminalView::setScrollback(TerminalView::DEFAULT_SCROLLBACK);
+    }
+
+    void whatAnInputMethodMakesGoesToTheShell() {
+        std::unique_ptr<TerminalView> t(with({"anna@pc:~$ "}));
+        QByteArray sent;
+        connect(t.get(), &TerminalView::input, t.get(), [&](const QByteArray &b) { sent += b; });
+        QInputMethodEvent making("ni", {});
+        QCoreApplication::sendEvent(t.get(), &making);
+        QCOMPARE(t->composing, QString("ni"));
+        QVERIFY(sent.isEmpty());
+        t->grab();
+        QInputMethodEvent done;
+        done.setCommitString(QString::fromUtf8("你ñ😀\x1b"));
+        QCoreApplication::sendEvent(t.get(), &done);
+        QCOMPARE(sent, QByteArray("你ñ😀"));  // no control characters
+        QVERIFY(t->composing.isEmpty());
+        QCOMPARE(t->inputMethodQuery(Qt::ImCursorRectangle).toRect(), t->cursorRect());
+    }
+
     void theProgramChoosesTheCursorsShape() {
         std::unique_ptr<TerminalView> t(with({"vim"}));
         QCOMPARE(t->cursorShape, int(VTERM_PROP_CURSORSHAPE_BLOCK));
