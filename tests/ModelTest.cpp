@@ -2,11 +2,13 @@
 #include "app/core/Backend.h"
 #include "app/core/Model.h"
 #include "app/tools/Texts.h"
+#include "dialogs/Commands.h"
 #include "terminal/TabStrip.h"
 #include "terminal/TerminalView.h"
 #include "window/main/Actions.h"
 #include "window/panels/Views.h"
 
+#include <QDialog>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QPushButton>
@@ -379,6 +381,70 @@ private slots:
         reading("h2", 50);
         QTRY_COMPARE(names(), (QStringList{"alpha", "beta"}));
         QVERIFY(full->isHidden());
+    }
+
+    void alertsNameTheServerAndObeyTheSetting() {
+        QSignalSpy told(model, &Model::alerted);
+        emit backend->event("alert", {{"kind", "down"}, {"hosts", QJsonArray{"h1"}}});
+        QCOMPARE(told.size(), 1);
+        QCOMPARE(told[0][0].toString(), "h1");
+        // Many together: about no one of them. One no longer in the list: nothing to say.
+        emit backend->event("alert", {{"kind", "down"}, {"hosts", QJsonArray{"h1", "h2"}}});
+        QCOMPARE(told.size(), 2);
+        QCOMPARE(told[1][0].toString(), QString());
+        QCOMPARE(told[1][2].toString(), "alpha, beta");
+        emit backend->event("alert", {{"kind", "disk"}, {"hosts", QJsonArray{"gone"}}, {"mount", "/"}, {"used", 0.95}});
+        QCOMPARE(told.size(), 2);
+        model->setAlerts(false);
+        emit backend->event("alert", {{"kind", "down"}, {"hosts", QJsonArray{"h1"}}});
+        QCOMPARE(told.size(), 2);
+    }
+
+    void variablesOfASavedCommand() {
+        // The shell's own braces are left alone.
+        QCOMPARE(CommandsDialog::variables("echo ${HOME} {a,b} {1..3} | awk '{print $1}'; docker ps --format '{{.Names}}'"), QStringList());
+        QCOMPARE(CommandsDialog::variables("ssh {{host}} journalctl -u {{ unità 2 }} {{host}}"), (QStringList{"host", "unità 2"}));
+        QCOMPARE(CommandsDialog::filled("a {{x}} {{y}} {{x}}", {{"x", "{{y}}"}}), "a {{y}} {{y}} {{y}}");
+        QCOMPARE(CommandsDialog::filled("a {{x}}!", {{"x", "1"}}), "a 1!");
+    }
+
+    /** What the fake backend was given to type, by session. */
+    QStringList typed(Session *s) {
+        QString all;
+        for (const QJsonValue &v : ask("fake.log").toArray())
+            if (v["op"] == "session.input" && v["session"] == s->backend) all += v["data"].toString();
+        return {all};
+    }
+
+    void aSavedCommandIsWrittenAndNeverRun() {
+        QWidget window;
+        Session *a = model->openSession("h1");
+        Session *b = model->split(a, true, "h2");
+        QTRY_VERIFY(connected(a) && connected(b));
+        // Even with new lines in it (a file of preferences edited by hand).
+        CommandsDialog::write(model, &window, a, {"disks", "df -h\r\n\x1b[31m; ls\n"});
+        QCOMPARE(typed(a), QStringList{"df -h[31m; ls"});
+        QCOMPARE(typed(b), QStringList{""});
+        // Synced: a dialog first, which says where; accepted, in both.
+        model->setSynced(a->tab(), true);
+        for (bool accept : {false, true}) {
+            QTimer::singleShot(0, this, [&] {
+                auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(d);
+                if (accept) d->accept();
+                else d->reject();
+            });
+            CommandsDialog::write(model, &window, a, {"up", "uptime"});
+            QCOMPARE(typed(b), QStringList{accept ? "uptime" : ""});
+        }
+        QCOMPARE(typed(a), QStringList{"df -h[31m; lsuptime"});
+    }
+
+    void savedCommandsAreKept() {
+        model->setSavedCommands({{"disks", "df -h"}});
+        QCOMPARE(asked("prefs.put"), 1);
+        model->setSavedCommands({}, false);
+        QCOMPARE(asked("prefs.put"), 1);
     }
 
     void exitInALocalTabClosesIt() {

@@ -234,9 +234,23 @@ void MainWindow::trayIcon() {
         connect(tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
             if (r == QSystemTrayIcon::Trigger) fromOutside(true);
         });
+        connect(tray, &QSystemTrayIcon::messageClicked, this, [this] {
+            fromOutside(false);
+            if (model->host(notifiedHost)) model->select(Position::HostItem, notifiedHost);
+        });
         tray->show();
     }
 
+}
+
+void MainWindow::notify(const QString &title, const QString &message, const QString &hostId) {
+    notifiedHost = hostId;
+    if (tray && tray->isVisible() && QSystemTrayIcon::supportsMessages()) {
+        tray->showMessage(title, message, QIcon(":/logo.png"), 8000);
+    } else if (QString send = QStandardPaths::findExecutable("notify-send"); !send.isEmpty()) {
+        // Arguments, never a shell; the text may come from any server, so no markup in it either.
+        QProcess::startDetached(send, {"--app-name=Lemuri", "--", title.toHtmlEscaped(), message.toHtmlEscaped()});
+    }
 }
 
 /** What the window follows: questions and failures of the backend, the model's changes, hosts arriving. */
@@ -248,13 +262,9 @@ void MainWindow::follow() {
         if (title.isEmpty() && message.isEmpty()) return;
         const Host *h = model->host(s->hostId);
         QString heading = title.isEmpty() ? (h ? h->name : s->title) : title + " · " + (h ? h->name : s->title);
-        if (tray && tray->isVisible() && QSystemTrayIcon::supportsMessages()) {
-            tray->showMessage(heading, message, QIcon(":/logo.png"), 8000);
-        } else if (QString send = QStandardPaths::findExecutable("notify-send"); !send.isEmpty()) {
-            // Arguments, never a shell; the text may come from any server, so no markup in it either.
-            QProcess::startDetached(send, {"--app-name=Lemuri", "--", heading.toHtmlEscaped(), message.toHtmlEscaped()});
-        }
+        notify(heading, message);
     });
+    connect(model, &Model::alerted, this, [this](const QString &hostId, const QString &title, const QString &message) { notify(title, message, hostId); });
     connect(backend, &Backend::ask, this, &MainWindow::ask);
     connect(backend, &Backend::failed, this, [this](const QString &why) {
         // Without a backend there may be no texts yet (the very first start): then in English.
@@ -315,6 +325,11 @@ void MainWindow::prefs(const QJsonObject &ui) {
         if (!x.name.isEmpty()) groups << x;
     }
     model->setLaunchGroups(groups, false);
+    QList<SavedCommand> commands;
+    for (const QJsonValue &c : QJsonDocument::fromJson(ui["savedCommands"].toString().toUtf8()).array())
+        if (SavedCommand x{c["name"].toString(), c["text"].toString()}; !x.name.isEmpty() && !x.text.isEmpty()) commands << x;
+    model->setSavedCommands(commands, false);
+    model->setAlerts(ui["alerts"].toString("true") != "false");
     refreshActivity();
 }
 

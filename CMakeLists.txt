@@ -74,6 +74,7 @@ add_library(lemuri-ui STATIC
     src/window/main/MainWindow.cpp
     src/window/main/Splash.cpp
     src/window/panels/Views.cpp
+    src/dialogs/Commands.cpp
     src/dialogs/Settings.cpp
     src/dialogs/Team.cpp
     src/dialogs/Tunnels.cpp
@@ -126,6 +127,7 @@ add_library(lemuri-backend-parts OBJECT
     backend/sessions/terminals/LocalShell.cpp
     backend/sessions/terminals/Sessions.cpp
     backend/sessions/transfers/Transfers.cpp
+    backend/monitoring/live/Alerts.cpp
     backend/monitoring/live/Metrics.cpp
     backend/monitoring/live/Monitor.cpp
     backend/monitoring/live/Probe.cpp

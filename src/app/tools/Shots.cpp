@@ -2,6 +2,7 @@
 
 #include "app/core/Backend.h"
 #include "app/core/Model.h"
+#include "dialogs/Commands.h"
 #include "dialogs/Settings.h"
 #include "dialogs/Team.h"
 #include "terminal/TerminalView.h"
@@ -129,6 +130,18 @@ void Shots::act(MainWindow *window, Model *model, Backend *backend, const QStrin
         // The dialog of a new launch group, with two servers ticked as if chosen.
         model->setLaunchGroups({{"Deploy", {"h4", "h5", "h3"}}}, false);
         QTimer::singleShot(0, window, [actions] { actions->editLaunch(0); });
+    }
+    else if (a == "commands" || a == "command") {
+        // Made-up saved commands: their menu over a terminal, the dialog of one, or (command:write) of its variables.
+        model->setSavedCommands({{"Follow a service", "journalctl -fu {{service}} -n {{lines}}"}, {"Disks", "df -h"}, {"Listening ports", "ss -tlnp"}}, false);
+        QTimer::singleShot(600, window, [=] {
+            Session *s = model->sessions().value(0);
+            if (a == "command" && arg.isEmpty()) return CommandsDialog::edit(model, window, 0);
+            if (!s) return;
+            if (a == "command") return CommandsDialog::write(model, window, s, model->savedCommands()[0]);
+            QMenu *menu = actions->commandMenu(s);
+            menu->popup(window->mapToGlobal(QPoint(300, 120)));
+        });
     }
     else if (a == "recent") {
         // The menu of Ctrl+Shift+O, open over the window.

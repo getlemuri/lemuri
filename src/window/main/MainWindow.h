@@ -52,6 +52,8 @@ private:
     void trayIcon();
     void recentShortcut();
     void follow();
+    /** A notification of the system: the tray's, or notify-send where there is no tray. A click on it goes to `hostId`. */
+    void notify(const QString &title, const QString &message, const QString &hostId = {});
     QWidget *activityBar();
     /** The same commands as a menu bar in the top bar (the "menuBar" setting), each menu made when it opens. */
     QWidget *menuBar();
@@ -97,6 +99,8 @@ private:
     class TitleBar *titleBar = nullptr;
     QList<QJsonObject> arrivals;
     class QSystemTrayIcon *tray = nullptr;
+    /** What the last notification was about: a click on it opens that server's page. */
+    QString notifiedHost;
     class QAction *ghostOff = nullptr;
     class GhostWindow *ghost = nullptr;
     QWidget *statusWidget = nullptr;

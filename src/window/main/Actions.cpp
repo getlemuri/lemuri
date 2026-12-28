@@ -4,6 +4,7 @@
 #include "app/core/Model.h"
 #include "app/tools/Texts.h"
 #include "dialogs/Team.h"
+#include "dialogs/Commands.h"
 #include "dialogs/Tunnels.h"
 #include "terminal/TerminalView.h"
 #include "widgets/parts/Chrome.h"
@@ -813,6 +814,20 @@ void Actions::recentShortcut(QWidget *on) {
         menu->exec(on->mapToGlobal(QPoint((on->width() - menu->width()) / 2, on->height() / 4)));
         menu->deleteLater();
     });
+    auto *commands = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K), on);
+    commands->setContext(Qt::WindowShortcut);
+    QObject::connect(commands, &QShortcut::activated, on, [this] {
+        if (QApplication::activeModalWidget()) return;
+        // For the terminal with the keyboard: a command goes where it would be typed.
+        for (Session *s : model->sessions())
+            if (s->view && s->view == QApplication::focusWidget()) {
+                QMenu *menu = commandMenu(s);
+                menu->adjustSize();
+                menu->exec(s->view->mapToGlobal(QPoint((s->view->width() - menu->width()) / 2, s->view->height() / 4)));
+                menu->deleteLater();
+                return;
+            }
+    });
 }
 
 void Actions::recentBeside(QWidget *button) {
@@ -854,6 +869,11 @@ QMenu *Actions::terminalMenu(Session *s) {
     TerminalView *t = s->view;
     item(m, T("terminal.copy"), "copy", [t] { t->copySelection(); })->setEnabled(t->hasSelection());
     item(m, T("terminal.paste"), "paste", [t] { t->pasteClipboard(); })->setEnabled(!QApplication::clipboard()->text().isEmpty());
+    QMenu *saved = commandMenu(s);
+    saved->setParent(m, saved->windowFlags());
+    saved->setTitle(T("command.title"));
+    saved->setIcon(Icons::icon("list", 13, Theme::text));
+    m->addMenu(saved);
     QAction *find = item(m, T("terminal.find"), "search", [t] { t->openSearch(); });
 #ifdef Q_OS_MACOS
     find->setShortcut(QKeySequence("Ctrl+F"));
@@ -913,6 +933,43 @@ QMenu *Actions::terminalMenu(Session *s) {
     if (s->tab()->panes().size() > 1) {
         m->addSeparator();
         item(m, T("terminal.closePane"), "close", [this, s] { model->closePane(s); });
+    }
+    return m;
+}
+
+// ── Saved commands ──
+
+QMenu *Actions::commandMenu(Session *s) {
+    auto *m = new QMenu(window);
+    m->addAction(Icons::icon("list", 13, Theme::faint), T("command.title") + "   Ctrl+Shift+K")->setEnabled(false);
+    m->addSeparator();
+    const QList<SavedCommand> &commands = model->savedCommands();
+    auto named = [](QString name) { return name.replace('&', "&&"); };
+    for (int i = 0; i < commands.size(); i++) {
+        const SavedCommand c = commands[i];
+        // The first nine by their number too.
+        QAction *a = item(m, (i < 9 ? "&" + QString::number(i + 1) + "  " : QString()) + named(c.name), "terminal",
+                          [this, s, c] { CommandsDialog::write(model, window, s, c); });
+        a->setToolTip(c.text.toHtmlEscaped());
+        a->setEnabled(s->state == Session::State::Connected);
+    }
+    m->setToolTipsVisible(true);
+    if (commands.isEmpty()) m->addAction(T("command.none"))->setEnabled(false);
+    m->addSeparator();
+    item(m, T("command.new"), "plus", [this] { CommandsDialog::edit(model, window, -1); });
+    if (commands.isEmpty()) return m;
+    QMenu *edit = m->addMenu(Icons::icon("edit", 13, Theme::text), T("launch.edit"));
+    QMenu *drop = m->addMenu(Icons::icon("trash", 13, Theme::text), T("launch.delete"));
+    for (int i = 0; i < commands.size(); i++) {
+        const QString name = commands[i].name;
+        edit->addAction(named(name), this, [this, i] { CommandsDialog::edit(model, window, i); });
+        drop->addAction(named(name), this, [this, i, name] {
+            if (!Ui::confirm(window, T("command.delete"), T("command.deleteAsk", name), T("launch.delete"), true)) return;
+            QList<SavedCommand> left = model->savedCommands();
+            if (i >= left.size()) return;
+            left.removeAt(i);
+            model->setSavedCommands(left);
+        });
     }
     return m;
 }
@@ -994,6 +1051,13 @@ QList<QWidget *> Actions::terminalButtons(Session *s) {
     out << terminalAction("search", T("terminal.search.button", findKeys), false, [s] {
         if (s->view) s->view->toggleSearch();
     });
+    IconButton *saved = terminalAction("list", T("command.button"), false, {});
+    connect(saved, &QAbstractButton::clicked, saved, [this, s, saved] {
+        QMenu *m = commandMenu(s);
+        m->setAttribute(Qt::WA_DeleteOnClose);
+        m->popup(saved->mapToGlobal(QPoint(0, saved->height())));
+    });
+    out << saved;
     // The files of this computer and of the server, lowered over the top of the terminal; the same button raises them.
     if (!local && h)
         out << terminalAction("folder", T(s->showFiles ? "files.back" : "files.show"), false, [this, s] {

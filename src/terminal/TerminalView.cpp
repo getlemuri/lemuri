@@ -1173,6 +1173,13 @@ void TerminalView::paste(QString text) {
     vterm_keyboard_end_paste(vt);
 }
 
+void TerminalView::insertLine(const QString &text) {
+    QString line;
+    for (QChar c : text)
+        if (c.category() != QChar::Other_Control) line += c;
+    paste(line);
+}
+
 void TerminalView::pasteClipboard() {
     paste(QApplication::clipboard()->text(QClipboard::Clipboard));
 }

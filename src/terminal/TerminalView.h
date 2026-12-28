@@ -57,6 +57,8 @@ public:
     bool hasSelection() const { return !(selStart == selEnd); }
     void copySelection() { copy(true); }
     void pasteClipboard();
+    /** Writes this at the prompt as if pasted, without anything that could run it: no new line, no control character. */
+    void insertLine(const QString &text);
     /**
      * The folder the shell is in, asked with a command the user does not see;
      * `then` gets it, or an empty string if the shell is busy or does not answer within 3 seconds.

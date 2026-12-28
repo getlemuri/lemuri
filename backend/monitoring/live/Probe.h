@@ -47,8 +47,8 @@ public:
     void list(const QList<Target> &targets);
     /** Minutes between two rounds, at least MIN_MINUTES; 0: never on its own, only with all(). */
     void every(int minutes);
-    /** Tries every host again, now. */
-    void all();
+    /** Tries every host again, now; `knock`: also those with a connection open, which may be dead without knowing it. */
+    void all(bool knock = false);
     void stop();
 
     static bool reachable(const QString &address, int port);
@@ -57,7 +57,7 @@ public:
 
 private:
     void clock();
-    void test(const QList<Target> &targets);
+    void test(const QList<Target> &targets, bool knock = false);
 
     std::mutex m;
     std::condition_variable changed;

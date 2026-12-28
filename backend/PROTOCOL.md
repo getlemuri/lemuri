@@ -84,6 +84,10 @@ Event `hosts` (same fields as the op) after every change, and when the probe fin
 | `host.security` | `host, force?` | `Security` + `score` (when read) |
 
 Event `metrics {host, result: MetricsResult}`.
+Event `alert {kind, hosts [ids]}`, for a notification (rules in `monitoring/live/Alerts.h`): `down` (they answered and
+have now missed two answers in a row), `up` (back after a `down`), `network` (all of them at once: this computer's
+network) and `networkBack` (`hosts` empty), `disk` (with `mount` and `used`, 0 to 1: nearly full, told once until it has
+room again).
 
 ## Sessions
 

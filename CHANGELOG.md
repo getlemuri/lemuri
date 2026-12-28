@@ -12,6 +12,12 @@ What changes for users, version by version. The format follows [Keep a Changelog
 - Input methods write in the terminal: Chinese, Japanese and Korean, and what a dead key, Compose or an emoji picker
   makes through them. What is being composed shows at the cursor.
 - Settings › Appearance says how much memory the scrollback may take for each terminal.
+- A notification when a server that answered stops (after two checks in a row, the second a minute later), when it is
+  back, and when a disk goes over 90%, once until it has room again. All the servers at once are one notification:
+  this computer's network. Settings › Servers turns them off.
+- Saved commands: from the button over a terminal, its right click menu or Ctrl+Shift+K, a command is written at the
+  prompt; Enter stays yours. What changes each time is written as {{service}} and asked. In a tab that types in all its
+  parts, Lemuri first shows the command and the terminals it goes to.
 
 ### Changed
 - A terminal scrolled back stays where it is while new output arrives (tail -f, a build, docker logs -f), with a button

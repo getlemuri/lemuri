@@ -213,6 +213,8 @@ void Model::onEvent(const QString &name, const QJsonObject &m) {
         if (s && s->view) s->view->setStalled(m["stalled"].toBool(), m["ms"].toInt());
     } else if (name == "hosts") {
         showHosts(m);
+    } else if (name == "alert") {
+        if (alerts) showAlert(m);
     } else if (name == "metrics") {
         d.metrics.insert(m["host"].toString(), m["result"].toObject());
         emit metricsChanged(m["host"].toString());
@@ -275,6 +277,33 @@ void Model::onEvent(const QString &name, const QJsonObject &m) {
             it->message = m["message"].toString();
         }
         emit transfersChanged();
+    }
+}
+
+void Model::showAlert(const QJsonObject &m) {
+    constexpr int NAMED = 5;
+    QStringList names;
+    QString id;
+    for (const QJsonValue &v : m["hosts"].toArray())
+        if (const Host *h = host(v.toString())) {
+            names << h->name;
+            id = h->id;
+        }
+    const QString kind = m["kind"].toString(), count = QString::number(names.size());
+    if (names.isEmpty() && kind != "networkBack") return;
+    if (names.size() != 1) id.clear();
+    QString list = names.mid(0, NAMED).join(", ");
+    if (names.size() > NAMED) list += "…";
+    if (kind == "down") {
+        emit alerted(id, id.isEmpty() ? T("alert.down.many", count) : T("alert.down", list), id.isEmpty() ? list : T("alert.down.text"));
+    } else if (kind == "up") {
+        emit alerted(id, id.isEmpty() ? T("alert.up.many", count) : T("alert.up", list), id.isEmpty() ? list : QString());
+    } else if (kind == "network") {
+        emit alerted({}, T("alert.network"), T("alert.network.text"));
+    } else if (kind == "networkBack") {
+        emit alerted({}, T("alert.networkBack"), {});
+    } else if (kind == "disk") {
+        emit alerted(id, T("alert.disk", list), T("alert.disk.text", m["mount"].toString(), QString::number(int(m["used"].toDouble() * 100))));
     }
 }
 
@@ -850,6 +879,14 @@ void Model::setLaunchGroups(const QList<LaunchGroup> &groups, bool save) {
     QJsonArray all;
     for (const LaunchGroup &g : groups) all.append(QJsonObject{{"name", g.name}, {"hosts", QJsonArray::fromStringList(g.hosts)}});
     request("prefs.put", {{"node", "ui"}, {"values", QJsonObject{{"launchGroups", QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact))}}}});
+}
+
+void Model::setSavedCommands(const QList<SavedCommand> &commands, bool save) {
+    d.commands = commands;
+    if (!save) return;
+    QJsonArray all;
+    for (const SavedCommand &c : commands) all.append(QJsonObject{{"name", c.name}, {"text", c.text}});
+    request("prefs.put", {{"node", "ui"}, {"values", QJsonObject{{"savedCommands", QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact))}}}});
 }
 
 void Model::setTypesCommands(bool on) {

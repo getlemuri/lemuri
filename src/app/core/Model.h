@@ -142,6 +142,11 @@ struct LaunchGroup {
     QStringList hosts;
 };
 
+/** A command kept to be written at a prompt again (see dialogs/Commands.h): one line. */
+struct SavedCommand {
+    QString name, text;
+};
+
 /** A transfer in progress or just ended, from the backend's "transfer" events. */
 struct Transfer {
     /** Running until the last event, which says how it ended. */
@@ -297,6 +302,13 @@ public:
     const QList<LaunchGroup> &launchGroups() const { return d.launches; }
     void setLaunchGroups(const QList<LaunchGroup> &groups, bool save = true);
 
+    /** The saved commands, kept in the "ui" prefs as the launch groups are. */
+    const QList<SavedCommand> &savedCommands() const { return d.commands; }
+    void setSavedCommands(const QList<SavedCommand> &commands, bool save = true);
+    /** The "alerts" setting: whether a server that stops answering or a disk nearly full is notified. */
+    bool alertsOn() const { return alerts; }
+    void setAlerts(bool on) { alerts = on; }
+
     /** A request to the backend; errors without a reply go to a warning. */
     void request(const QString &op, const QJsonObject &params = {}, std::function<void(const QJsonValue &)> ok = nullptr,
                  std::function<void(const QString &)> failed = nullptr);
@@ -327,6 +339,8 @@ signals:
      * program asked for. The window flashes in the task bar; a notification is shown by the system.
      */
     void attention(Session *s, const QString &title, const QString &message);
+    /** The monitoring has something to notify; `hostId` is the server it is about, empty when they are many. */
+    void alerted(const QString &hostId, const QString &title, const QString &message);
     void typesCommandsChanged(bool on);
     void menuBarChanged(bool on);
     /** An error the user should see, from a request nobody else answers. */
@@ -335,6 +349,7 @@ signals:
 private:
     void onEvent(const QString &name, const QJsonObject &m);
     void showHosts(const QJsonObject &m);
+    void showAlert(const QJsonObject &m);
     Session *create(const QString &hostId, Session *owner, std::function<void(Session *)> place, int at);
     void start(Session *s);
     /** New parts of these hosts after `target`, all of them as a grid (see Pane::arrange). */
@@ -371,11 +386,13 @@ private:
         QHash<QString, Session *> active;
         QStringList recent;
         QList<LaunchGroup> launches;
+        QList<SavedCommand> commands;
     } d;
     Host local;
     int counter = 0;
     bool typing = false;
     bool menuBar = false;
+    bool alerts = true;
     /** Out of the list, deleted on the next turn (see drop); here until then, so that none is left if the model goes first. */
     QList<Session *> leaving;
 };
