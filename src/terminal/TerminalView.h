@@ -178,6 +178,10 @@ private:
     static void onOutput(const char *, size_t, void *);
 #if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 2
     static int onOsc(int command, VTermStringFragment frag, void *self);
+    /** The piece of a string libvterm hands over; nothing if its length is not a true one (see SequenceGuard). */
+    static QByteArray piece(const VTermStringFragment &frag) {
+        return frag.len < (1u << 29) ? QByteArray(frag.str, qsizetype(frag.len)) : QByteArray();
+    }
 #endif
     static int onBell(void *self);
     void oscNotify(int command, const QByteArray &body);
@@ -309,11 +313,12 @@ private:
      * What must not reach libvterm, found in what arrives; it reads the sequences as libvterm does, across the pieces
      * they come in. REP (CSI n b: the last character again, n times): libvterm loops for ever if there is no character
      * yet, and writes outside the line with a wide one. The parameters of a sequence past MAX_ARGUMENTS: libvterm has
-     * room for 16, writes the others over its own memory, and may read two past the last.
+     * room for 16, writes the others over its own memory, and may read two past the last. A control character after an
+     * ESC in a string (a title, a link): libvterm would give the string a length of -1, a gigabyte to read.
      */
     struct SequenceGuard {
         static constexpr int MAX_ARGUMENTS = 14;
-        /** From `at` up to `end`: the final "b" of a REP, with how many times, or parameters to drop (`count` 0). */
+        /** From `at` up to `end`: the final "b" of a REP, with how many times, or what to drop (`count` 0). */
         struct Found {
             qsizetype at, end;
             int count;

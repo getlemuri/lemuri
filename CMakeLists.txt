@@ -30,7 +30,7 @@ endif()
 # LEMURI_FUZZ (clang): every library instrumented for libFuzzer and ASan; the targets are at the end.
 option(LEMURI_FUZZ "Build the fuzz targets (needs clang)" OFF)
 if(LEMURI_FUZZ)
-    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer)
+    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
 # LEMURI_COVERAGE: gcov data for gcovr (tests/coverage.sh).
@@ -196,6 +196,9 @@ if(LEMURI_FUZZ)
         target_link_options(${f} PRIVATE -fsanitize=fuzzer)
         target_link_libraries(${f} PRIVATE lemuri-backend)
     endforeach()
+    add_executable(FuzzTerminal tests/fuzz/FuzzTerminal.cpp)
+    target_link_options(FuzzTerminal PRIVATE -fsanitize=fuzzer)
+    target_link_libraries(FuzzTerminal PRIVATE lemuri-ui)
 endif()
 
 # cmake --install build --prefix <dir>.

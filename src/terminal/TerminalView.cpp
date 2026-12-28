@@ -285,7 +285,7 @@ int TerminalView::onProp(VTermProp prop, VTermValue *value, void *self) {
         t->update();
     }
 #if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 2
-    else if (prop == VTERM_PROP_TITLE) t->setWindowTitle(QString::fromUtf8(value->string.str, int(value->string.len)));
+    else if (prop == VTERM_PROP_TITLE) t->setWindowTitle(QString::fromUtf8(piece(value->string)));
 #else
     else if (prop == VTERM_PROP_TITLE) t->setWindowTitle(QString::fromUtf8(value->string));
 #endif

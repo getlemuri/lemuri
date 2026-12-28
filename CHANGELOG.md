@@ -16,6 +16,8 @@ What changes for users, version by version. The format follows [Keep a Changelog
   A second terminal of the same server is now in the menu of the host, Open another console.
 
 ### Fixed
+- A title or a link from a server, or in a file shown with cat, with a control character after the ESC meant to end it
+  made Lemuri read far outside its memory and close. Found by the new fuzz test of the terminal.
 - With the scrollback full, the selection and the matches of a search no longer slide off their text as lines go.
 - With two tabs of the same host, or two local shells, a click on the other tab lit it but left the terminal
   of the previous one in view. It now shows its own.

@@ -283,6 +283,11 @@ std::vector<TerminalView::SequenceGuard::Found> TerminalView::SequenceGuard::fin
         }
         const auto c = static_cast<unsigned char>(b[i]);
         const bool string = in == In::String || in == In::StringEscape;
+        // Between the ESC and the "\\" that end a string: libvterm would take one from a length of 0.
+        if (in == In::StringEscape && (c < 0x20 || c == 0x7f) && c != '\a' && c != 0x18 && c != 0x1a && c != 0x1b) {
+            found.push_back({i, i + 1, 0});
+            continue;
+        }
         if (c == 0x00 || c == 0x7f) continue;
         if (c == 0x18 || c == 0x1a) in = In::Text;
         else if (c == 0x1b) {

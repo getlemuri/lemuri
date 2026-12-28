@@ -823,6 +823,20 @@ private slots:
         QCOMPARE(t->colour(c.bg, false), QColor(40, 50, 60));
     }
 
+    void aNulAfterAnEscapeInAStringReadsNothingOutside() {
+        // libvterm, at the end of what it is given, took one from a length of 0: a title, or a link, of a gigabyte.
+        for (const char *start : {"\x1b]0;title", "\x1b]8;;https://example.org", "\x1b]9;done", "\x1bP$qm"}) {
+            for (char c : {'\0', '\x7f', '\r', '\x01'}) {
+                std::unique_ptr<TerminalView> t(with({"anna@pc:~$ "}));
+                t->write(QString::fromLatin1(QByteArray(start) + '\x1b' + c));
+                t->write(QString(QChar(c)));
+                QVERIFY(t->windowTitle().size() < 100);
+                t->write("\x1b\\after");
+                QVERIFY(t->lineText(0).contains("after"));
+            }
+        }
+    }
+
     void aSavedCursorPastTheEdgeComesBackInside() {
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 80, 20);
