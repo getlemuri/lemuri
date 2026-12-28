@@ -57,6 +57,8 @@ public:
     bool hasSelection() const { return !(selStart == selEnd); }
     void copySelection() { copy(true); }
     void pasteClipboard();
+    /** Asked before pasting text of more than one line, which may run as it lands; null: never asked. */
+    std::function<bool(const QString &)> mayPaste;
     /** Writes this at the prompt as if pasted, without anything that could run it: no new line, no control character. */
     void insertLine(const QString &text);
     /**

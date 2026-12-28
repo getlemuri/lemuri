@@ -143,6 +143,11 @@ void Shots::act(MainWindow *window, Model *model, Backend *backend, const QStrin
             menu->popup(window->mapToGlobal(QPoint(300, 120)));
         });
     }
+    else if (a == "paste") {
+        // Two lines pasted into the terminal in view: on a server in production, the question before.
+        for (Session *s : model->sessions())
+            if (s->view && model->mayPaste) return void(model->mayPaste(s, "systemctl stop nginx\nrm -rf /var/cache/nginx/*\n"));
+    }
     else if (a == "recent") {
         // The menu of Ctrl+Shift+O, open over the window.
         QMenu *menu = actions->recentMenu();

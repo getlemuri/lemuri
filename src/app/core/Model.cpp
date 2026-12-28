@@ -35,6 +35,7 @@ Host Host::from(const QJsonObject &o) {
     h.jump = o["jump"].toString();
     h.port = o["port"].toInt(22);
     h.received = o["received"].toBool();
+    h.production = o["production"].toBool();
     return h;
 }
 
@@ -308,6 +309,13 @@ void Model::showAlert(const QJsonObject &m) {
 }
 
 void Model::showHosts(const QJsonObject &m) {
+    auto marked = [this] {
+        QSet<QString> ids;
+        for (const Host &h : d.hosts)
+            if (h.production) ids << h.id;
+        return ids;
+    };
+    const QSet<QString> before = marked();
     d.hosts.clear();
     for (const QJsonValue &v : m["hosts"].toArray()) d.hosts.append(Host::from(v.toObject()));
     d.folders.clear();
@@ -320,6 +328,8 @@ void Model::showHosts(const QJsonObject &m) {
         d.position = Position{};
     emit hostsChanged();
     emit positionChanged();
+    // The open terminals are drawn again with their new colour.
+    if (marked() != before && !d.sessions.isEmpty()) emit sessionsChanged();
 }
 
 void Model::refreshTeam() {
@@ -435,6 +445,12 @@ Session *Model::create(const QString &hostId, Session *owner, std::function<void
     s->started = QDateTime::currentMSecsSinceEpoch();
     s->view = new TerminalView;
     s->view->setTypesCommands(typing);
+    // A synced paste reaches every part: one in production is enough to ask.
+    s->view->mayPaste = [this, s](const QString &text) {
+        const Host *own = host(s->hostId);
+        const bool guarded = s->tab()->synced ? production(s->tab()) : own && own->production;
+        return !guarded || !mayPaste || mayPaste(s, text);
+    };
     // What is typed goes to the shell, or to every part of the tab when it is synced.
     connect(s->view, &TerminalView::input, this, [this, s](const QByteArray &bytes) {
         QList<Session *> to = s->tab()->synced ? s->tab()->panes() : QList<Session *>{s};
@@ -804,6 +820,14 @@ void Model::closeSession(Session *part) {
 void Model::disconnectHost(const QString &hostId) {
     for (Session *s : d.sessions)
         if (s->hostId == hostId) stop(s);
+}
+
+bool Model::production(Session *tab) const {
+    const QList<Session *> parts = tab->panes();
+    return std::any_of(parts.begin(), parts.end(), [this](Session *p) {
+        const Host *h = host(p->hostId);
+        return h && h->production;
+    });
 }
 
 void Model::setSynced(Session *tab, bool on) {

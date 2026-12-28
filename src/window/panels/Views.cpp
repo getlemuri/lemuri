@@ -945,7 +945,7 @@ public:
         why = new QLabel;
         Theme::style(why, "color: @errorSoft; font-size: 13px;");
         why->setWordWrap(true);
-        why->setMaximumWidth(520);
+        why->setObjectName("why");
         why->setAlignment(Qt::AlignCenter);
         col->addWidget(why, 0, Qt::AlignHCenter);
         auto *where = new QLabel(h ? h->destination() : QString());
@@ -984,6 +984,7 @@ public:
         if (!e.isEmpty()) e[0] = e[0].toUpper();
         why->setText(e);
         why->setVisible(failed && !e.isEmpty());
+        fitWhy();
         buttons->setVisible(failed);
         if (connecting) timer.start();
         else timer.stop();
@@ -1009,8 +1010,19 @@ protected:
         }
         return false;
     }
+    void resizeEvent(QResizeEvent *) override { fitWhy(); }
 
 private:
+    /** The reason as wide as its text, up to WIDEST or the pane, and as tall as it then needs: centred in the column,
+     *  a wrapped label is given the height of a narrower guess, and its first and last lines were cut. */
+    void fitWhy() {
+        constexpr int WIDEST = 520, AIR = 4;
+        why->ensurePolished();
+        const int natural = why->fontMetrics().boundingRect(QRect(0, 0, WIDEST, 10000), Qt::TextWordWrap, why->text()).width() + 2 * AIR;
+        const int wide = std::max(60, std::min({WIDEST, natural, width() - 24}));
+        why->setFixedSize(wide, why->heightForWidth(wide));
+    }
+
     Model *model;
     Session *s;
     QWidget *spinner, *buttons;
@@ -1094,15 +1106,15 @@ public:
      * is left below it, so its prompt stays in sight; it is resized once the drawer stops (not at every step of the
      * slide or of a drag, each of which would resize the shell on the server).
      */
-    Slot(QWidget *view, QWidget *bar, Connecting *cover, TerminalView *terminal, bool synced, bool ghost,
+    Slot(QWidget *view, QWidget *bar, Connecting *cover, TerminalView *terminal, bool synced, bool ghost, bool production,
          Session *session = nullptr, QWidget *files = nullptr, bool slide = false)
         : view(view), bar(bar), cover(cover), terminal(terminal), session(session), sliding(slide) {
         setAttribute(Qt::WA_StyledBackground);
         setObjectName("slot");
         QString bg = ghost ? "transparent" : "@terminalBg";
         Theme::style(this, "#slot { background: " + bg + "; border-radius: " + QString::number(CORNER) + "px;" +
-                               (synced ? " border: 2px solid @syncedBorder; }" : " }"));
-        int pad = synced ? 4 : 0;
+                               (synced ? " border: 2px solid @syncedBorder; }" : production ? " border: 2px solid #b91c1c; }" : " }"));
+        int pad = synced ? 4 : production ? 2 : 0;
         auto *l = new QVBoxLayout(this);
         l->setContentsMargins(pad, pad, pad, pad);
         l->setSpacing(0);
@@ -1426,6 +1438,10 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
     // The same on every terminal: the one being typed in is marked by a line on top of the terminal (FocusFrame).
     Theme::style(bar, ghost ? "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(255,255,255,0.08), stop:1 rgba(255,255,255,0)); }"
                             : "#terminalActions { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @backdropFrom, stop:0.55 @backdropMiddle, stop:1 @backdropTo); }");
+    // A server in production: a red band in every theme, so that it is not taken for another.
+    const Host *host = model->host(s->hostId);
+    const bool production = host && host->production;
+    if (production) bar->setStyleSheet("#terminalActions { background: #991b1b; }");
     auto *row = new QHBoxLayout(bar);
     row->setContentsMargins(6, 2, 6, 2);
     row->setSpacing(2);
@@ -1483,7 +1499,7 @@ QWidget *ConsoleView::slot(Session *s, bool synced) {
     }
     s->view->show();
     TerminalView *view = s->view;
-    auto *sl = new Slot(s->view, bar, cover, view, synced, ghost, s, drawer, slide);
+    auto *sl = new Slot(s->view, bar, cover, view, synced, ghost, production, s, drawer, slide);
     // It stays on the last terminal typed in while the keyboard is elsewhere (the tree, another window).
     if (view->hasFocus()) sl->typing(view);
     connect(qApp, &QApplication::focusChanged, sl, [sl](QWidget *, QWidget *now) { sl->typing(now); });

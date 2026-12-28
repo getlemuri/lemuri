@@ -163,14 +163,16 @@ IconButton *terminalAction(const QString &icon, const QString &tip, bool danger,
 /** Widest the server's name gets in the badge, in pixels. */
 constexpr int BADGE_WIDTH = 180;
 /** Whose terminal this is, before its commands: a green terminal icon and the server's name (the shell's for this computer). */
-QWidget *hostBadge(const QString &name) {
+QWidget *hostBadge(const QString &name, bool production) {
     auto *w = new QWidget;
     w->setToolTip(name);
     auto *row = new QHBoxLayout(w);
     row->setContentsMargins(2, 0, 6, 0);
     row->setSpacing(4);
     auto *icon = new QLabel;
-    Icons::show(icon, "terminal", 13, Theme::ok);
+    // Green would be lost on the red band of production.
+    if (production) Icons::show(icon, "terminal", 13, QColor(Qt::white));
+    else Icons::show(icon, "terminal", 13, Theme::ok);
     // A long name is cut with an ellipsis, so it does not push the commands away; the tooltip keeps it whole.
     QFont font("DejaVu Sans Mono");
     font.setPixelSize(12);
@@ -180,11 +182,38 @@ QWidget *hostBadge(const QString &name) {
     Theme::style(text, "color: @actionIcon;");
     row->addWidget(icon);
     row->addWidget(text);
+    if (production) {
+        auto *mark = new QLabel(T("production.badge"));
+        mark->setStyleSheet("background: #ffffff; color: #991b1b; border-radius: 3px; padding: 0 5px; font-size: 10px; font-weight: 800;");
+        row->addWidget(mark);
+    }
     return w;
 }
 }  // namespace
 
-Actions::Actions(Model *model, QWidget *window) : QObject(window), model(model), window(window) {}
+Actions::Actions(Model *model, QWidget *window) : QObject(window), model(model), window(window) {
+    model->mayPaste = [model](Session *s, const QString &text) {
+        // The first lines as they are, and where they go.
+        constexpr int SHOWN = 8;
+        const QStringList lines = QString(text).replace("\r\n", "\n").replace('\r', '\n').trimmed().split('\n');
+        FramedDialog d(s->view->window(), T("production.paste.title"));
+        QStringList where;
+        for (Session *p : s->tab()->synced ? s->tab()->panes() : QList<Session *>{s}) where << p->title;
+        auto *into = new QLabel(T("production.paste.ask", QString::number(lines.size()), where.join(", ")));
+        into->setTextFormat(Qt::PlainText);
+        into->setWordWrap(true);
+        d.body()->addWidget(into);
+        QStringList shown;
+        for (const QString &l : lines.mid(0, SHOWN)) shown << (l.size() > 100 ? l.left(100) + "…" : l);
+        if (lines.size() > SHOWN) shown << "…";
+        QLabel *preview = Ui::code(shown.join('\n'));
+        preview->setTextFormat(Qt::PlainText);
+        preview->setMinimumWidth(420);
+        d.body()->addWidget(preview);
+        d.buttons(T("production.paste.button"), true);
+        return d.exec() == QDialog::Accepted;
+    };
+}
 
 // ── Hosts ──
 
@@ -276,6 +305,10 @@ public:
         os = new QLineEdit(h["os"].toString());
         os->setPlaceholderText("Ubuntu 24.04 LTS");
         add(T("host.os"), os);
+        production = new QCheckBox(T("production.host"));
+        production->setChecked(h["production"].toBool());
+        production->setToolTip(T("production.note"));
+        grid->addWidget(production, row++, 1);
         grid->addWidget(Ui::faint(T("hostForm.hint")), row++, 0, 1, 2);
     }
 
@@ -310,6 +343,8 @@ public:
         QString j = jump->currentText().trimmed();
         h["jump"] = j.isEmpty() ? QJsonValue() : QJsonValue(j);
         h["os"] = os->text().trimmed().isEmpty() ? QJsonValue() : QJsonValue(os->text().trimmed());
+        if (production->isChecked()) h["production"] = true;
+        else h.remove("production");
         if (!h.contains("state")) h["state"] = "UNKNOWN";
         return h;
     }
@@ -357,6 +392,7 @@ private:
     QString existingId;
     QStringList others;
     int row = 0;
+    QCheckBox *production;
     QComboBox *group;
     QSpinBox *port;
     QLineEdit *key, *password, *os;
@@ -398,6 +434,29 @@ void Actions::moveHost(const QString &id) {
     choices << model->folders();
     if (auto dest = Ui::folder(window, T("hosts.move.title"), T("folders.move.label", h->name), choices, h->group))
         model->request("host.move", {{"host", id}, {"folder", *dest}});
+}
+
+void Actions::setProduction(const QStringList &ids, bool on) {
+    for (const QString &id : ids) {
+        const Host *h = model->host(id);
+        if (!h || h->production == on) continue;
+        QJsonObject host = h->json;
+        if (on) host["production"] = true;
+        else host.remove("production");
+        model->request("host.save", {{"host", host}});
+    }
+}
+
+void Actions::toggleSync(Session *tab) {
+    if (!tab->synced && model->production(tab)) {
+        QStringList names;
+        for (Session *p : tab->panes())
+            if (const Host *h = model->host(p->hostId); h && h->production) names << h->name;
+        names.removeDuplicates();
+        if (!Ui::confirm(tab->view->window(), T("console.sync.on"), T("production.sync.ask", names.join(", ")), T("production.sync.button"), true)) return;
+        if (!model->sessions().contains(tab)) return;
+    }
+    model->setSynced(tab, !tab->synced);
 }
 
 void Actions::removeHost(const QString &id) {
@@ -680,6 +739,9 @@ QMenu *Actions::hostMenu(const QString &id) {
     item(m, T("hosts.editMenu"), "edit", [this, id] { editHost(id); });
     item(m, T("hosts.duplicate"), "plus", [this, id] { duplicateHost(id); });
     item(m, T("hosts.tunnels"), "network", [this, id] { tunnelsDialog(id); });
+    const Host *h = model->host(id);
+    const bool production = h && h->production;
+    item(m, T(production ? "production.unmark" : "production.mark"), "shield", [this, id, production] { setProduction({id}, !production); });
     item(m, T("common.moveTo"), "right", [this, id] { moveHost(id); });
     item(m, T("hosts.sendTeam"), "share", [this, id] { sendHost(id); });
     m->addSeparator();
@@ -846,6 +908,9 @@ QMenu *Actions::folderMenu(const QString &path) {
     for (const Host &h : model->hosts())
         if (inside(h.group, path)) ids << h.id;
     item(m, T("folders.openSplit"), "grid", [this, ids] { model->openSplit(ids); })->setEnabled(!ids.isEmpty());
+    // All of them marked: the mark comes off. Otherwise it goes on those without it.
+    const bool all = !ids.isEmpty() && std::all_of(ids.begin(), ids.end(), [this](const QString &id) { return model->host(id)->production; });
+    item(m, T(all ? "production.folder.unmark" : "production.folder.mark"), "shield", [this, ids, all] { setProduction(ids, !all); })->setEnabled(!ids.isEmpty());
     m->addSeparator();
     item(m, T("folders.renameMenu"), "edit", [this, path] { renameFolder(path); });
     item(m, T("common.moveTo"), "right", [this, path] { moveFolder(path); });
@@ -1040,7 +1105,7 @@ QList<QWidget *> Actions::terminalButtons(Session *s) {
     bool local = s->hostId == Host::LOCAL;
     QString id = s->hostId;
     // The host's name first; not on a shell of this computer, where the title in the middle says enough.
-    if (!local) out << hostBadge(h ? h->name : s->title);
+    if (!local) out << hostBadge(h ? h->name : s->title, h && h->production);
     if (!local && h) out << terminalAction("summary", T("console.summaryOf", h->name), false, [this, id] { model->select(Position::HostItem, id); });
     // Search in what the terminal shows and keeps, as Ctrl+Shift+F.
 #ifdef Q_OS_MACOS
@@ -1068,7 +1133,7 @@ QList<QWidget *> Actions::terminalButtons(Session *s) {
     Session *tab = s->tab();
     if (tab->panes().size() > 1) {
         IconButton *sync = terminalAction("sync", T(tab->synced ? "console.sync.off" : "console.sync.on"), false,
-                                          [this, tab] { model->setSynced(tab, !tab->synced); });
+                                          [this, tab] { toggleSync(tab); });
         if (tab->synced) {
             sync->colour = Theme::sync;
             sync->hoverColour = Theme::sync;

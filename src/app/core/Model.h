@@ -29,6 +29,8 @@ struct Host {
     Reach reach = Reach::Unknown;
     int port = 22;
     bool received = false;
+    /** Marked by the user: its terminals say so in red, and pasting lines or typing in many asks first. */
+    bool production = false;
 
     static Host from(const QJsonObject &o);
     QString destination() const { return user + "@" + address + ":" + QString::number(port); }
@@ -305,6 +307,10 @@ public:
     /** The saved commands, kept in the "ui" prefs as the launch groups are. */
     const QList<SavedCommand> &savedCommands() const { return d.commands; }
     void setSavedCommands(const QList<SavedCommand> &commands, bool save = true);
+    /** Whether some part of this tab is a terminal of a server in production. */
+    bool production(Session *tab) const;
+    /** Asked before a paste of more lines into a terminal in production (see Actions). */
+    std::function<bool(Session *, const QString &)> mayPaste;
     /** The "alerts" setting: whether a server that stops answering or a disk nearly full is notified. */
     bool alertsOn() const { return alerts; }
     void setAlerts(bool on) { alerts = on; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pictures of every page and dialog, without a screen (QT_QPA_PLATFORM=offscreen), in a temporary home with three
+# Pictures of every page and dialog, without a screen (QT_QPA_PLATFORM=offscreen), in a temporary home with four
 # made-up hosts: the user's data is never read. Each one must come out (no crash, no hang); they are kept in
 # build/shots/ to be looked at. tests/shots.sh [path/to/lemuri]
 set -uo pipefail
@@ -13,7 +13,8 @@ cat > "$work/home/.lemuri/hosts.json" << 'JSON'
 {"folders": ["prod", "prod/web", "lab"], "hosts": [
  {"id": "a1", "name": "web-1", "address": "192.0.2.10", "port": 22, "user": "root", "authMethod": "KEY", "group": "prod/web", "os": "Debian GNU/Linux 12", "note": "", "state": "ONLINE", "received": false},
  {"id": "a2", "name": "db-1", "address": "192.0.2.11", "port": 2222, "user": "admin", "authMethod": "PASSWORD", "group": "prod", "os": "Ubuntu 24.04 LTS", "note": "primary", "state": "OFFLINE", "received": false},
- {"id": "a3", "name": "test-box", "address": "192.0.2.12", "port": 22, "user": "dev", "authMethod": "KEY", "group": "lab", "os": "", "note": "", "state": "UNKNOWN", "received": false}]}
+ {"id": "a3", "name": "test-box", "address": "192.0.2.12", "port": 22, "user": "dev", "authMethod": "KEY", "group": "lab", "os": "", "note": "", "state": "UNKNOWN", "received": false},
+ {"id": "a4", "name": "shop", "address": "127.0.0.1", "port": 1, "user": "root", "authMethod": "KEY", "group": "prod", "os": "", "note": "", "state": "UNKNOWN", "received": false, "production": true}]}
 JSON
 
 # name|node|action|local shell
@@ -31,6 +32,8 @@ shots=(
     "remove-host|dc|remove:a3|"
     "unlock|dc|unlock|"
     "settings|dc|settings|"
+    "production|console:a4||"
+    "production-paste|console:a4|paste|"
     "export|dc|export|"
     "commands|dc|commands|1"
     "command-edit|dc|command|"

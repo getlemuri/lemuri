@@ -8,9 +8,11 @@
 #include "window/main/Actions.h"
 #include "window/panels/Views.h"
 
+#include <QClipboard>
 #include <QDialog>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QLabel>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QtTest>
@@ -438,6 +440,70 @@ private slots:
             QCOMPARE(typed(b), QStringList{accept ? "uptime" : ""});
         }
         QCOMPARE(typed(a), QStringList{"df -h[31m; lsuptime"});
+    }
+
+    void pastingLinesInProductionAsksFirst() {
+        QJsonObject list = ask("hosts").toObject();
+        QJsonArray hosts = list["hosts"].toArray();
+        QJsonObject beta = hosts[1].toObject();
+        beta["production"] = true;
+        hosts[1] = beta;
+        list["hosts"] = hosts;
+        Session *a = model->openSession("h1");
+        Session *b = model->split(a, true, "h2");
+        QTRY_VERIFY(connected(a) && connected(b));
+        QSignalSpy drawn(model, &Model::sessionsChanged);
+        emit backend->event("hosts", list);
+        QCOMPARE(drawn.size(), 1);  // the open terminals take their red band
+        QVERIFY(model->production(a->tab()));
+        int asked = 0;
+        bool answer = false;
+        model->mayPaste = [&](Session *, const QString &) {
+            asked++;
+            return answer;
+        };
+        auto paste = [](Session *s, const QString &text) {
+            QApplication::clipboard()->setText(text);
+            s->view->pasteClipboard();
+        };
+        paste(b, "one");  // a single line waits for Enter: not asked
+        QCOMPARE(asked, 0);
+        paste(b, "rm x\nrm y");
+        QCOMPARE(asked, 1);
+        QCOMPARE(typed(b), QStringList{"one"});
+        paste(a, "p\n");
+        QCOMPARE(asked, 1);  // alpha is not in production
+        QCOMPARE(typed(a), QStringList{"p\r"});
+        // Synced, what is pasted in alpha reaches beta.
+        model->setSynced(a->tab(), true);
+        paste(a, "q\n");
+        QCOMPARE(asked, 2);
+        answer = true;
+        paste(a, "q\n");
+        QCOMPARE(typed(b), QStringList{"oneq\r"});
+    }
+
+    void theReasonOfAFailedConnectionIsNotCut() {
+        QWidget window;
+        Actions actions(model, &window);
+        ConsoleView console(model, &actions, "h1");
+        Session *s = model->openSession("h1");
+        QTRY_VERIFY(connected(s));
+        for (const QSize &size : {QSize(1200, 700), QSize(330, 500)}) {
+            console.resize(size);
+            console.show();
+            s->everConnected = false;
+            s->state = Session::State::Error;
+            s->error = "the server refuses the connection. SSH is not running on that port, or the port is wrong. " + QString("word ").repeated(30);
+            emit model->sessionChanged(s);
+            QTest::qWait(50);
+            QLabel *why = nullptr;
+            for (QLabel *l : console.findChildren<QLabel *>("why"))
+                if (l->isVisible()) why = l;
+            QVERIFY(why);
+            QVERIFY2(why->height() >= why->heightForWidth(why->width()), qPrintable(QString("%1 < %2").arg(why->height()).arg(why->heightForWidth(why->width()))));
+            QVERIFY(why->width() <= size.width());
+        }
     }
 
     void savedCommandsAreKept() {

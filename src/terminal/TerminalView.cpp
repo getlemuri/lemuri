@@ -23,6 +23,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QPainter>
+#include <QPointer>
 #include <algorithm>
 #include <cmath>
 
@@ -1159,6 +1160,11 @@ void TerminalView::copy(bool clipboard) {
 
 void TerminalView::paste(QString text) {
     if (text.isEmpty()) return;
+    if (mayPaste && (text.contains('\n') || text.contains('\r'))) {
+        // A dialog may be open for long: the terminal can be gone when it closes.
+        QPointer<TerminalView> alive(this);
+        if (!mayPaste(text) || !alive) return;
+    }
     // No control characters from the clipboard (an ESC could end bracketed paste and type commands); new lines as Enter.
     QString clean;
     for (QChar c : text) {

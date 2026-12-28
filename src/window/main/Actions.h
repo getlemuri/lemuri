@@ -23,6 +23,8 @@ public:
     void editHost(const QString &id);
     void duplicateHost(const QString &id);
     void moveHost(const QString &id);
+    /** Marks these servers as in production, or no longer. */
+    void setProduction(const QStringList &ids, bool on);
     void removeHost(const QString &id);
     void sendHost(const QString &id);
     void sshImport(const QString &folder);
@@ -61,6 +63,8 @@ public:
     void recentBeside(QWidget *button);
     /** Right click on a terminal: copy, paste, split, upload, close the pane. */
     QMenu *terminalMenu(Session *s);
+    /** Typing in all the parts of a tab, on or off; with a server in production among them, asked first. */
+    void toggleSync(Session *tab);
     /** The saved commands, to write one at the prompt of this terminal; then to make, edit and delete them. */
     QMenu *commandMenu(Session *s);
     /** The forwards of a terminal's host: each one started or stopped with a click, opened in the browser, managed. */

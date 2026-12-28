@@ -18,6 +18,8 @@ What changes for users, version by version. The format follows [Keep a Changelog
 - Saved commands: from the button over a terminal, its right click menu or Ctrl+Shift+K, a command is written at the
   prompt; Enter stays yours. What changes each time is written as {{service}} and asked. In a tab that types in all its
   parts, Lemuri first shows the command and the terminals it goes to.
+- Servers can be marked as in production, one by one or a folder at a time: their terminals have a red band and border,
+  and pasting more than one line, or typing in all the parts of a tab at once, asks first.
 
 ### Changed
 - A terminal scrolled back stays where it is while new output arrives (tail -f, a build, docker logs -f), with a button
@@ -28,6 +30,7 @@ What changes for users, version by version. The format follows [Keep a Changelog
 ### Fixed
 - A title or a link from a server, or in a file shown with cat, with a control character after the ESC meant to end it
   made Lemuri read far outside its memory and close. Found by the new fuzz test of the terminal.
+- Why a connection failed is shown whole: on more than one line, its first and last were cut.
 - With the scrollback full, the selection and the matches of a search no longer slide off their text as lines go.
 - With two tabs of the same host, or two local shells, a click on the other tab lit it but left the terminal
   of the previous one in view. It now shows its own.
