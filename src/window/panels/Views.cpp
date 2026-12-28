@@ -46,6 +46,9 @@ QString folderLabel(const QString &f) {
     return f.isEmpty() ? T("tree.datacenter") : f;
 }
 
+/** Columns of the host list, by the number of their cells. */
+constexpr int ACTIONS = 8, UPDATES = 9;
+
 QTableWidget *grid(const QStringList &headers) {
     auto *t = new QTableWidget(0, int(headers.size()));
     t->setHorizontalHeaderLabels(headers);
@@ -135,15 +138,40 @@ HostListView::HostListView(Model *model, Actions *actions, Scope scope, const QS
     search->setFixedWidth(230);
     col->addWidget(Ui::bar({add, ssh, edit, console, remove, disks}, {search}));
 
+    auto *todo = new QWidget;
+    auto *tr = new QHBoxLayout(todo);
+    tr->setContentsMargins(2, 0, 2, 0);
+    tr->setSpacing(6);
+    const char *icons[NEEDS] = {"shield", "refresh", "disk", "power"};
+    for (int n = 0; n < NEEDS; n++) {
+        QPushButton *b = needButtons[n] = Ui::button(QString(), icons[n]);
+        b->setCheckable(true);
+        connect(b, &QPushButton::clicked, this, [this, n](bool on) {
+            need = on ? n : -1;
+            fill();
+        });
+        tr->addWidget(b);
+    }
+    openAll = Ui::button(T("hosts.todo.open"), "grid", [this] { this->model->openSplit(shown()); });
+    tr->addWidget(openAll);
+    todoNote = Ui::faint(QString());
+    tr->addWidget(todoNote);
+    tr->addStretch(1);
+    col->addWidget(todo);
+
     table = grid({T("common.status"), T("host.name"), T("host.address"), T("host.user"), T("host.folder"), T("host.system"),
-                  T("hosts.col.disk"), T("hosts.col.sessions"), T("hosts.col.actions")});
+                  T("hosts.col.disk"), T("hosts.col.sessions"), T("hosts.col.actions"), T("summary.updates")});
+    // Beside the disk; the cells keep the numbers they had.
+    table->horizontalHeader()->moveSection(UPDATES, 6);
     // Name, folder and system share what is left; the others keep their width.
-    QList<int> widths{110, 140, 170, 90, 140, 140, 250, 80, 72};
+    QList<int> widths{124, 140, 160, 76, 140, 140, 200, 70, 64, 190};
     for (int i = 0; i < widths.size(); i++) {
         table->setColumnWidth(i, widths[i]);
         table->horizontalHeader()->setSectionResizeMode(i, i == 1 || i == 4 || i == 5 ? QHeaderView::Stretch : QHeaderView::Fixed);
     }
     table->horizontalHeader()->setMinimumSectionSize(60);
+    table->horizontalHeader()->setSectionsClickable(true);
+    connect(table->horizontalHeader(), &QHeaderView::sectionClicked, this, &HostListView::sortBy);
     table->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(table, &QTableWidget::customContextMenuRequested, this, [this](const QPoint &p) {
         QTableWidgetItem *i = table->itemAt(p);
@@ -163,17 +191,30 @@ HostListView::HostListView(Model *model, Actions *actions, Scope scope, const QS
     connect(search, &QLineEdit::textChanged, this, &HostListView::fill);
     connect(model, &Model::hostsChanged, this, &HostListView::fill);
     connect(model, &Model::sessionChanged, this, &HostListView::fill);
-    connect(model, &Model::metricsChanged, this, &HostListView::refreshDisks);
+    soon = new QTimer(this);
+    soon->setSingleShot(true);
+    soon->setInterval(150);
+    connect(soon, &QTimer::timeout, this, &HostListView::fill);
+    connect(model, &Model::metricsChanged, this, [this](const QString &id) {
+        if (found().contains(id)) this->model->readUpdates(id);
+        soon->start();
+    });
+    connect(model, &Model::updatesChanged, this, [this] { soon->start(); });
     fill();
     // Readings older than 5 minutes are read again on opening.
     qint64 now = QDateTime::currentMSecsSinceEpoch();
     for (const QString &id : shown()) {
         QJsonObject m = model->metrics().value(id);
         if (m.isEmpty() || now - qint64(m["when"].toDouble()) > 5 * 60000) model->request("metrics.refresh", {{"host", id}});
+        else model->readUpdates(id);
     }
 }
 
-QStringList HostListView::shown() const {
+bool HostListView::needs(const Todo &t, int need) {
+    return need == Security ? t.security > 0 : need == Reboot ? t.reboot : need == DiskFull ? t.disk : t.offline;
+}
+
+QStringList HostListView::found() const {
     QStringList ids;
     QString t = search->text().trimmed().toLower();
     for (const Host &h : model->hosts()) {
@@ -183,6 +224,57 @@ QStringList HostListView::shown() const {
     return ids;
 }
 
+QStringList HostListView::shown() const {
+    QStringList ids = found();
+    if (need >= 0) ids.removeIf([this](const QString &id) { return !needs(model->todo(id), need); });
+    if (sorted < 0) return ids;
+    // A number, then a text where the numbers are the same.
+    QHash<QString, std::pair<double, QString>> keys;
+    for (const QString &id : ids) {
+        const Host *h = model->host(id);
+        const Todo t = model->todo(id);
+        std::pair<double, QString> k{0, h->name.toLower()};
+        switch (sorted) {
+            case 0: k.first = int(h->reach); break;
+            case 2: k.second = h->address; break;
+            case 3: k.second = h->user.toLower(); break;
+            case 4: k.second = (h->received ? h->fromContact : h->group).toLower(); break;
+            case 5: k.second = h->os.toLower(); break;
+            case 6: {
+                const QJsonObject disk = Ui::fullestDisk(model->metrics().value(id));
+                k.first = disk.isEmpty() ? -1 : Ui::quota(disk);
+                break;
+            }
+            case 7: k.first = model->connected(id); break;
+            // Security first, then a reboot, then the others; what is not known at the end.
+            case UPDATES: k.first = t.when ? std::max(0, t.security) * 1e6 + (t.reboot ? 5e5 : 0) + std::max(0, t.packages) : -1; break;
+            default: break;
+        }
+        keys.insert(id, k);
+    }
+    std::stable_sort(ids.begin(), ids.end(), [&](const QString &a, const QString &b) {
+        return descending ? keys[b] < keys[a] : keys[a] < keys[b];
+    });
+    return ids;
+}
+
+void HostListView::sortBy(int column) {
+    if (column == ACTIONS) return;
+    // What matters first: the fullest disks, the most updates, the most sessions. The names from A.
+    const bool most = column == 6 || column == 7 || column == UPDATES;
+    if (column != sorted) {
+        sorted = column;
+        descending = most;
+    } else if (descending == most) {
+        descending = !most;
+    } else {
+        sorted = -1;
+    }
+    table->horizontalHeader()->setSortIndicatorShown(sorted >= 0);
+    if (sorted >= 0) table->horizontalHeader()->setSortIndicator(sorted, descending ? Qt::DescendingOrder : Qt::AscendingOrder);
+    fill();
+}
+
 QString HostListView::selected() const {
     int r = table->currentRow();
     return r < 0 || !table->item(r, 1) || !table->selectionModel()->hasSelection() ? QString() : table->item(r, 1)->data(Qt::UserRole).toString();
@@ -190,6 +282,7 @@ QString HostListView::selected() const {
 
 void HostListView::fill() {
     QString keep = selected();
+    refreshTodo();
     QStringList ids = shown();
     table->setRowCount(int(ids.size()));
     for (int r = 0; r < ids.size(); r++) {
@@ -213,10 +306,11 @@ void HostListView::fill() {
         QString id = h->id;
         row->addWidget(Ui::action("terminal", T("hosts.console"), [this, id] { model->showOrOpen(id); }));
         row->addWidget(Ui::action("edit", T("common.edit"), [this, id] { actions->editHost(id); }));
-        table->setCellWidget(r, 8, acts);
+        table->setCellWidget(r, ACTIONS, acts);
         if (id == keep) table->selectRow(r);
     }
     refreshDisks();
+    refreshUpdates();
     for (QPushButton *b : needSelection) b->setEnabled(!selected().isEmpty());
 }
 
@@ -239,6 +333,60 @@ void HostListView::refreshDisks() {
         }
         table->setCellWidget(r, 6, centred(w));
     }
+}
+
+void HostListView::refreshUpdates() {
+    for (int r = 0; r < table->rowCount(); r++) {
+        const QString id = table->item(r, 1)->data(Qt::UserRole).toString();
+        const Todo t = model->todo(id);
+        auto *box = new QWidget;
+        auto *row = new QHBoxLayout(box);
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(4);
+        if (t.when) {
+            if (t.security > 0) row->addWidget(Ui::chip("error", T("summary.updates.security", t.security)));
+            else if (t.packages > 0) row->addWidget(Ui::chip("neutral", T("summary.updates.count", t.packages)));
+            else if (t.packages == 0) row->addWidget(Ui::faint(T("summary.updates.none")));
+            if (t.reboot) row->addWidget(Ui::chip("warn", T("hosts.todo.rebootChip")));
+            QStringList tip;
+            if (t.packages >= 0) tip << T("summary.updates.count", t.packages);
+            if (t.reboot) tip << T("summary.reboot") + ": " + T("summary.reboot.needed");
+            // An old reading must not pass for a new one.
+            tip << T("metrics.readAt", Ui::dateTime(t.when));
+            box->setToolTip(tip.join('\n'));
+        }
+        table->setItem(r, UPDATES, cell(""));
+        table->setCellWidget(r, UPDATES, centred(box));
+    }
+}
+
+void HostListView::refreshTodo() {
+    int count[NEEDS] = {}, unread = 0;
+    qint64 oldest = 0;
+    const QStringList ids = found();
+    for (const QString &id : ids) {
+        const Todo t = model->todo(id);
+        for (int n = 0; n < NEEDS; n++) count[n] += needs(t, n);
+        if (!t.when) unread += !t.offline;
+        else if (!oldest || t.when < oldest) oldest = t.when;
+    }
+    if (need >= 0 && !count[need]) need = -1;  // the last one is done
+    const QString names[NEEDS] = {T("hosts.todo.security"), T("hosts.todo.reboot"),
+                                  T("hosts.todo.disk", qRound(Todo::DISK_FULL * 100)), T("hosts.todo.offline")};
+    bool any = false;
+    for (int n = 0; n < NEEDS; n++) {
+        needButtons[n]->setText(names[n] + "  " + QString::number(count[n]));
+        needButtons[n]->setVisible(count[n] > 0);
+        needButtons[n]->setChecked(need == n);
+        any = any || count[n];
+    }
+    // Several terminals at once make sense for a few servers that can be reached.
+    openAll->setVisible(need >= 0 && need != Unreachable && count[need] <= 8);
+    QStringList note;
+    if (!any && !ids.isEmpty() && !unread) note << T("hosts.todo.nothing");
+    if (unread) note << T("hosts.todo.unread", unread);
+    if (oldest) note << T("hosts.todo.since", Ui::dateTime(oldest));
+    todoNote->setText(note.join(" · "));
 }
 
 // ── Host summary ──
@@ -489,6 +637,7 @@ HostSummaryView::HostSummaryView(Model *model, Actions *actions, const QString &
 void HostSummaryView::askUpdates(bool force) {
     model->request(this, "host.updates", {{"host", id}, {"force", force}}, [this](const QJsonValue &v) {
         updates = v.toObject();
+        this->model->keepUpdates(id, updates);
         haveUpdates = true;
         showUpdates(updates);
         showSecurity();

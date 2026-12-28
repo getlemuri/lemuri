@@ -6,6 +6,7 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QWidget>
 #include <QStringList>
 #include <functional>
@@ -124,6 +125,17 @@ struct Position {
     bool operator==(const Position &o) const { return kind == o.kind && key == o.key && item == o.item; }
 };
 
+/** What a server needs today, from its last readings. */
+struct Todo {
+    /** A disk this full is to be looked at. */
+    static constexpr double DISK_FULL = 0.8;
+    bool offline = false, disk = false, reboot = false;
+    /** Pending updates and those of security among them; -1 when not known. */
+    int packages = -1, security = -1;
+    /** When the updates were read (ms since the epoch); 0 if they were not. */
+    qint64 when = 0;
+};
+
 /** Servers opened together, split in a tab (see Model::openSplit): a name and the servers in their order. */
 struct LaunchGroup {
     QString name;
@@ -161,6 +173,18 @@ public:
     const QStringList &created() const { return d.created; }
     /** host id -> MetricsResult */
     const QHash<QString, QJsonObject> &metrics() const { return d.metrics; }
+    /** host id -> Updates (see backend/PROTOCOL.md): the last good ones read. */
+    const QHash<QString, QJsonObject> &updates() const { return d.updates; }
+    void keepUpdates(const QString &id, const QJsonObject &updates);
+    /**
+     * Reads the host's pending updates if they are not known or older than UPDATES_EVERY_MS. Only on a connection that
+     * a good reading has just shown to work: one that cannot sign in is not tried once more (fail2ban counts).
+     */
+    void readUpdates(const QString &id);
+    /** Asked by hand: its next good reading is followed by the updates, however recent the known ones. */
+    void updatesAgain(const QString &id) { d.updatesAgain.insert(id); }
+    static constexpr qint64 UPDATES_EVERY_MS = 60 * 60'000;
+    Todo todo(const QString &id) const;
     const Host *host(const QString &id) const;
     /** The local shell's host: this computer. */
     const Host &localHost() const { return local; }
@@ -286,6 +310,7 @@ public:
 signals:
     void hostsChanged();
     void metricsChanged(const QString &hostId);
+    void updatesChanged(const QString &hostId);
     void vaultChanged();
     void teamChanged();
     /** A host sent by a contact has just arrived: the interface offers it at once. */
@@ -327,7 +352,8 @@ private:
         Backend *backend = nullptr;
         QList<Host> hosts;
         QStringList folders, created;
-        QHash<QString, QJsonObject> metrics;
+        QHash<QString, QJsonObject> metrics, updates;
+        QSet<QString> updatesAsked, updatesAgain;
         bool vaultExists = false, vaultOpen = false;
         TeamState teamState = TeamState::VaultLocked;
         QString teamMessage;

@@ -1,12 +1,16 @@
 // The tabs and splits of the Model, against tests/fakecore.py.
 #include "app/core/Backend.h"
 #include "app/core/Model.h"
+#include "app/tools/Texts.h"
 #include "terminal/TabStrip.h"
 #include "terminal/TerminalView.h"
 #include "window/main/Actions.h"
 #include "window/panels/Views.h"
 
+#include <QHeaderView>
 #include <QJsonArray>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QtTest>
 
 class ModelTest : public QObject {
@@ -305,6 +309,76 @@ private slots:
         emit strip->currentChanged(1);
         QVERIFY(console.isAncestorOf(second->view));
         QVERIFY(!console.isAncestorOf(first->view));
+    }
+
+    /** A reading of a host's resources, with its disk that full (percent) or an error. */
+    void reading(const QString &id, int full, const QString &error = {}) {
+        const QJsonObject disk{{"dot", "/"}, {"totalKb", 100}, {"usedKb", full}, {"freeKb", 100 - full}};
+        emit backend->event("metrics", {{"host", id}, {"result", QJsonObject{
+            {"when", double(QDateTime::currentMSecsSinceEpoch())}, {"error", error.isEmpty() ? QJsonValue() : QJsonValue(error)},
+            {"resources", QJsonObject{{"disks", QJsonArray{disk}}}}}}});
+    }
+
+    int asked(const QString &op) {
+        int n = 0;
+        for (const QJsonValue &v : ask("fake.log").toArray()) n += v["op"] == op;
+        return n;
+    }
+
+    void updatesAreReadOnlyAfterAGoodReading() {
+        model->readUpdates("h1");
+        reading("h1", 10, "sign-in failed");
+        model->readUpdates("h1");
+        QCOMPARE(asked("host.updates"), 0);
+        reading("h1", 10);
+        model->readUpdates("h1");
+        model->readUpdates("h1");  // already being read
+        QCOMPARE(asked("host.updates"), 1);
+        const double now = double(QDateTime::currentMSecsSinceEpoch());
+        model->keepUpdates("h1", {{"packages", 5}, {"security", 2}, {"reboot", true}, {"when", now}});
+        model->readUpdates("h1");
+        QCOMPARE(asked("host.updates"), 1);
+        // A failed one leaves the good one; asked by hand, read again however recent.
+        model->keepUpdates("h1", {{"error", "no"}, {"when", now + 1}});
+        QCOMPARE(model->todo("h1").security, 2);
+        model->updatesAgain("h1");
+        model->readUpdates("h1");
+        QCOMPARE(asked("host.updates"), 2);
+    }
+
+    void theListSaysWhatTheServersNeedAndSortsByIt() {
+        const double now = double(QDateTime::currentMSecsSinceEpoch());
+        reading("h1", 40);
+        reading("h2", 85);
+        model->keepUpdates("h1", {{"packages", 0}, {"security", 0}, {"reboot", true}, {"when", now}});
+        model->keepUpdates("h2", {{"packages", 9}, {"security", QJsonValue()}, {"reboot", QJsonValue()}, {"when", now}});
+        QVERIFY(!model->todo("h1").disk && model->todo("h1").reboot && model->todo("h1").security == 0);
+        QVERIFY(model->todo("h2").disk && !model->todo("h2").reboot && model->todo("h2").security == -1);
+        QWidget window;
+        Actions actions(model, &window);
+        HostListView list(model, &actions, HostListView::All);
+        auto *table = list.findChild<QTableWidget *>();
+        auto names = [&] {
+            QStringList l;
+            for (int r = 0; r < table->rowCount(); r++) l << table->item(r, 1)->text();
+            return l;
+        };
+        QCOMPARE(names(), (QStringList{"alpha", "beta"}));
+        // The disk's head: the fullest first, then the other way, then as before.
+        for (const QStringList &want : {QStringList{"beta", "alpha"}, {"alpha", "beta"}, {"alpha", "beta"}}) {
+            emit table->horizontalHeader()->sectionClicked(6);
+            QCOMPARE(names(), want);
+        }
+        // The button of the full disks leaves only that server, until the disk has room again.
+        QPushButton *full = nullptr;
+        for (QPushButton *b : list.findChildren<QPushButton *>())
+            if (b->isCheckable() && !b->isHidden() && b->text().startsWith(T("hosts.todo.disk", 80))) full = b;
+        QVERIFY(full);
+        full->click();
+        QCOMPARE(names(), QStringList{"beta"});
+        reading("h2", 50);
+        QTRY_COMPARE(names(), (QStringList{"alpha", "beta"}));
+        QVERIFY(full->isHidden());
     }
 
     void exitInALocalTabClosesIt() {

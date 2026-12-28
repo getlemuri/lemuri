@@ -313,6 +313,44 @@ void Model::refreshTeam() {
     });
 }
 
+void Model::keepUpdates(const QString &id, const QJsonObject &updates) {
+    // A reading that failed does not erase the last good one: its time says how old it is.
+    if (updates.isEmpty() || updates["error"].isString()) return;
+    d.updates.insert(id, updates);
+    emit updatesChanged(id);
+}
+
+void Model::readUpdates(const QString &id) {
+    const QJsonObject m = d.metrics.value(id);
+    if (m.isEmpty() || m["error"].isString() || !m["resources"].isObject() || d.updatesAsked.contains(id)) return;
+    const bool force = d.updatesAgain.remove(id);
+    const qint64 when = qint64(d.updates.value(id)["when"].toDouble());
+    if (!force && QDateTime::currentMSecsSinceEpoch() - when < UPDATES_EVERY_MS) return;
+    d.updatesAsked.insert(id);
+    request("host.updates", {{"host", id}, {"force", force}}, [this, id](const QJsonValue &v) {
+        d.updatesAsked.remove(id);
+        keepUpdates(id, v.toObject());
+    }, [this, id](const QString &) { d.updatesAsked.remove(id); });
+}
+
+Todo Model::todo(const QString &id) const {
+    Todo t;
+    const Host *h = host(id);
+    if (!h) return t;
+    t.offline = h->reach == Host::Reach::Offline;
+    for (const QJsonValue &v : d.metrics.value(id)["resources"].toObject()["disks"].toArray()) {
+        const double used = v["usedKb"].toDouble(), free = v["freeKb"].toDouble();
+        t.disk = t.disk || (used > 0 && used / (used + free) >= Todo::DISK_FULL);
+    }
+    const QJsonObject u = d.updates.value(id);
+    if (u.isEmpty()) return t;
+    t.packages = u["packages"].toInt(-1);
+    t.security = u["security"].toInt(-1);
+    t.reboot = u["reboot"].toBool();
+    t.when = qint64(u["when"].toDouble());
+    return t;
+}
+
 const Host *Model::host(const QString &id) const {
     if (id == Host::LOCAL) return &local;
     for (const Host &h : d.hosts)

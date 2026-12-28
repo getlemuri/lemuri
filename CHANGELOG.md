@@ -5,6 +5,10 @@ What changes for users, version by version. The format follows [Keep a Changelog
 ## [Unreleased]
 
 ### Added
+- The list of servers says what they need today: how many have security updates, are to be rebooted, have a disk over
+  80% or cannot be reached. A click leaves only those, and opens them side by side. A new column shows each server's
+  updates and reboot, with when they were read; a click on a column's head sorts by it. Updates are read at most once an
+  hour, only from servers Lemuri has just signed in to, or with Check now.
 - Input methods write in the terminal: Chinese, Japanese and Korean, and what a dead key, Compose or an emoji picker
   makes through them. What is being composed shows at the cursor.
 - Settings › Appearance says how much memory the scrollback may take for each terminal.

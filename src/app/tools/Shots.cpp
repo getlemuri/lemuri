@@ -197,6 +197,23 @@ void Shots::act(MainWindow *window, Model *model, Backend *backend, const QStrin
         if (QWidget *ghost = window->ghostWindow())
             for (IconButton *b : ghost->findChildren<IconButton *>())
                 if (b->toolTip() == T(("ghost.dock." + arg).toLatin1().constData())) b->click();
+    } else if (a == "todo") {
+        // Made-up readings, one server for each thing to do; with an argument, that button of the list pressed.
+        const double now = double(QDateTime::currentMSecsSinceEpoch());
+        int n = 0;
+        for (const Host &h : model->hosts()) {
+            const double used = n == 0 ? 91 : 40;
+            const QJsonObject disk{{"dot", "/"}, {"totalKb", 1e8}, {"usedKb", used * 1e6}, {"freeKb", (100 - used) * 1e6}};
+            emit backend->event("metrics", {{"host", h.id}, {"result", QJsonObject{{"when", now}, {"error", QJsonValue()},
+                                {"resources", QJsonObject{{"disks", QJsonArray{disk}}}}}}});
+            model->keepUpdates(h.id, {{"packages", n * 12}, {"security", n == 2 ? 4 : 0}, {"reboot", n != 1}, {"when", now - n * 3600e3}});
+            n++;
+        }
+        if (!arg.isEmpty())
+            QTimer::singleShot(400, window, [window, arg] {
+                for (QPushButton *b : window->findChildren<QPushButton *>())
+                    if (b->isCheckable() && b->text().startsWith(arg)) b->click();
+            });
     } else if (a == "split" || a == "exit") {
         // A local shell split right, then its right part split down; "exit" ends the last part afterwards.
         Session *s = model->openLocal();

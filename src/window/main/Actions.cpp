@@ -420,7 +420,10 @@ void Actions::checkDisks(const QStringList &ids) {
         return h && h->auth == Host::Auth::Password;
     });
     auto read = [this, ids] {
-        for (const QString &id : ids) model->request("metrics.refresh", {{"host", id}, {"force", true}});
+        for (const QString &id : ids) {
+            model->updatesAgain(id);
+            model->request("metrics.refresh", {{"host", id}, {"force", true}});
+        }
     };
     if (password && model->vaultExists() && !model->vaultOpen()) unlockVault(read);
     else read();
