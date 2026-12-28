@@ -146,6 +146,7 @@ HostListView::HostListView(Model *model, Actions *actions, Scope scope, const QS
     for (int n = 0; n < NEEDS; n++) {
         QPushButton *b = needButtons[n] = Ui::button(QString(), icons[n]);
         b->setCheckable(true);
+        Theme::style(b, "QPushButton:checked { background: rgba(63, 191, 138, 0.22); border-color: #3fbf8a; }");
         connect(b, &QPushButton::clicked, this, [this, n](bool on) {
             need = on ? n : -1;
             fill();
