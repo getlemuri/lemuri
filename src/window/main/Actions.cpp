@@ -82,6 +82,7 @@ public:
         setAttribute(Qt::WA_StyledBackground);
         setAttribute(Qt::WA_Hover);
         setMouseTracking(true);
+        setCursor(Qt::PointingHandCursor);
         Theme::style(this, "QWidget#countRow { background: transparent; border-radius: 4px; margin: 0 5px; }"
                            "QWidget#countRow:hover { background: @hoverSoft; }"
                            "QLabel { color: @text; background: transparent; }"

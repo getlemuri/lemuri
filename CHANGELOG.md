@@ -22,6 +22,7 @@ What changes for users, version by version. The format follows [Keep a Changelog
   and pasting more than one line, or typing in all the parts of a tab at once, asks first.
 
 ### Changed
+- The pointer becomes a hand over the lines of a menu that can be clicked.
 - A terminal scrolled back stays where it is while new output arrives (tail -f, a build, docker logs -f), with a button
   "New output" that goes to the bottom, as typing does. The search stays on its match too.
 - The + beside the tabs always opens a local shell; it used to open another session of the server in view.
