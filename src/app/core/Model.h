@@ -6,6 +6,7 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QWidget>
 #include <QStringList>
 #include <functional>
@@ -28,6 +29,8 @@ struct Host {
     Reach reach = Reach::Unknown;
     int port = 22;
     bool received = false;
+    /** Marked by the user: its terminals say so in red, and pasting lines or typing in many asks first. */
+    bool production = false;
 
     static Host from(const QJsonObject &o);
     QString destination() const { return user + "@" + address + ":" + QString::number(port); }
@@ -124,10 +127,26 @@ struct Position {
     bool operator==(const Position &o) const { return kind == o.kind && key == o.key && item == o.item; }
 };
 
+/** What a server needs today, from its last readings. */
+struct Todo {
+    /** A disk this full is to be looked at. */
+    static constexpr double DISK_FULL = 0.8;
+    bool offline = false, disk = false, reboot = false;
+    /** Pending updates and those of security among them; -1 when not known. */
+    int packages = -1, security = -1;
+    /** When the updates were read (ms since the epoch); 0 if they were not. */
+    qint64 when = 0;
+};
+
 /** Servers opened together, split in a tab (see Model::openSplit): a name and the servers in their order. */
 struct LaunchGroup {
     QString name;
     QStringList hosts;
+};
+
+/** A command kept to be written at a prompt again (see dialogs/Commands.h): one line. */
+struct SavedCommand {
+    QString name, text;
 };
 
 /** A transfer in progress or just ended, from the backend's "transfer" events. */
@@ -161,6 +180,18 @@ public:
     const QStringList &created() const { return d.created; }
     /** host id -> MetricsResult */
     const QHash<QString, QJsonObject> &metrics() const { return d.metrics; }
+    /** host id -> Updates (see backend/PROTOCOL.md): the last good ones read. */
+    const QHash<QString, QJsonObject> &updates() const { return d.updates; }
+    void keepUpdates(const QString &id, const QJsonObject &updates);
+    /**
+     * Reads the host's pending updates if they are not known or older than UPDATES_EVERY_MS. Only on a connection that
+     * a good reading has just shown to work: one that cannot sign in is not tried once more (fail2ban counts).
+     */
+    void readUpdates(const QString &id);
+    /** Asked by hand: its next good reading is followed by the updates, however recent the known ones. */
+    void updatesAgain(const QString &id) { d.updatesAgain.insert(id); }
+    static constexpr qint64 UPDATES_EVERY_MS = 60 * 60'000;
+    Todo todo(const QString &id) const;
     const Host *host(const QString &id) const;
     /** The local shell's host: this computer. */
     const Host &localHost() const { return local; }
@@ -273,6 +304,17 @@ public:
     const QList<LaunchGroup> &launchGroups() const { return d.launches; }
     void setLaunchGroups(const QList<LaunchGroup> &groups, bool save = true);
 
+    /** The saved commands, kept in the "ui" prefs as the launch groups are. */
+    const QList<SavedCommand> &savedCommands() const { return d.commands; }
+    void setSavedCommands(const QList<SavedCommand> &commands, bool save = true);
+    /** Whether some part of this tab is a terminal of a server in production. */
+    bool production(Session *tab) const;
+    /** Asked before a paste of more lines into a terminal in production (see Actions). */
+    std::function<bool(Session *, const QString &)> mayPaste;
+    /** The "alerts" setting: whether a server that stops answering or a disk nearly full is notified. */
+    bool alertsOn() const { return alerts; }
+    void setAlerts(bool on) { alerts = on; }
+
     /** A request to the backend; errors without a reply go to a warning. */
     void request(const QString &op, const QJsonObject &params = {}, std::function<void(const QJsonValue &)> ok = nullptr,
                  std::function<void(const QString &)> failed = nullptr);
@@ -286,6 +328,7 @@ public:
 signals:
     void hostsChanged();
     void metricsChanged(const QString &hostId);
+    void updatesChanged(const QString &hostId);
     void vaultChanged();
     void teamChanged();
     /** A host sent by a contact has just arrived: the interface offers it at once. */
@@ -302,6 +345,8 @@ signals:
      * program asked for. The window flashes in the task bar; a notification is shown by the system.
      */
     void attention(Session *s, const QString &title, const QString &message);
+    /** The monitoring has something to notify; `hostId` is the server it is about, empty when they are many. */
+    void alerted(const QString &hostId, const QString &title, const QString &message);
     void typesCommandsChanged(bool on);
     void menuBarChanged(bool on);
     /** An error the user should see, from a request nobody else answers. */
@@ -310,6 +355,7 @@ signals:
 private:
     void onEvent(const QString &name, const QJsonObject &m);
     void showHosts(const QJsonObject &m);
+    void showAlert(const QJsonObject &m);
     Session *create(const QString &hostId, Session *owner, std::function<void(Session *)> place, int at);
     void start(Session *s);
     /** New parts of these hosts after `target`, all of them as a grid (see Pane::arrange). */
@@ -327,7 +373,8 @@ private:
         Backend *backend = nullptr;
         QList<Host> hosts;
         QStringList folders, created;
-        QHash<QString, QJsonObject> metrics;
+        QHash<QString, QJsonObject> metrics, updates;
+        QSet<QString> updatesAsked, updatesAgain;
         bool vaultExists = false, vaultOpen = false;
         TeamState teamState = TeamState::VaultLocked;
         QString teamMessage;
@@ -345,11 +392,13 @@ private:
         QHash<QString, Session *> active;
         QStringList recent;
         QList<LaunchGroup> launches;
+        QList<SavedCommand> commands;
     } d;
     Host local;
     int counter = 0;
     bool typing = false;
     bool menuBar = false;
+    bool alerts = true;
     /** Out of the list, deleted on the next turn (see drop); here until then, so that none is left if the model goes first. */
     QList<Session *> leaving;
 };

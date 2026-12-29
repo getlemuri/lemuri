@@ -1,5 +1,6 @@
 #pragma once
 
+#include "monitoring/live/Alerts.h"
 #include "monitoring/live/Metrics.h"
 #include "monitoring/live/Probe.h"
 
@@ -28,6 +29,10 @@ private:
     /** The hosts whose reading is due: every few minutes, rarer after an error, at once when the vault opens. */
     void readDue();
     void refresh(const QString &id, bool force);
+    /** A round of the probe ended: the states for the list, and the alerts that come of them. */
+    void probed(const QHash<QString, Host::Reach> &states);
+    /** A good reading: a disk that has become nearly full is told, once. */
+    void checkDisks(const QString &id, const QJsonObject &reading);
     QList<Probe::Target> targets() const;
     static int probeMinutes();
     /** The minutes as they can be: 0 (never) or at least Probe::MIN_MINUTES. */
@@ -39,6 +44,9 @@ private:
     Vault &vault;
     Probe probe;
     Metrics metrics;
+    Alerts alerts;
+    /** The round that settles a missed answer is on its way. */
+    bool secondLook = false;
     /** host id -> the last reading sent. */
     QHash<QString, QJsonObject> resources;
     bool launched = false;

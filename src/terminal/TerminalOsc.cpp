@@ -12,7 +12,7 @@ int TerminalView::onOsc(int command, VTermStringFragment frag, void *self) {
     auto *t = static_cast<TerminalView *>(self);
     if (frag.initial) t->oscPiece.clear();
     // A few kB at most: a longer one is cut, and opens or says nothing.
-    if (t->oscPiece.size() < 8192) t->oscPiece.append(frag.str, qsizetype(frag.len));
+    if (t->oscPiece.size() < 8192) t->oscPiece.append(piece(frag));
     if (!frag.final) return 1;
     if (command == 8) t->osc8(t->oscPiece);
     else t->oscNotify(command, t->oscPiece);

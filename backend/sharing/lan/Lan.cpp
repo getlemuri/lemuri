@@ -18,6 +18,7 @@
 #include <QUuid>
 #include <arpa/inet.h>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <future>
@@ -69,7 +70,7 @@ QString text(const QJsonObject &o, const QString &field) {
     if (v.isBool()) return v.toBool() ? "true" : "false";
     if (v.isDouble()) {
         double d = v.toDouble();
-        return d == double(qint64(d)) ? QString::number(qint64(d)) : QString::number(d);
+        return std::abs(d) < 9e18 && d == double(qint64(d)) ? QString::number(qint64(d)) : QString::number(d);
     }
     return QString();
 }

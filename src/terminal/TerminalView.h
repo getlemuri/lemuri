@@ -57,6 +57,10 @@ public:
     bool hasSelection() const { return !(selStart == selEnd); }
     void copySelection() { copy(true); }
     void pasteClipboard();
+    /** Asked before pasting text of more than one line, which may run as it lands; null: never asked. */
+    std::function<bool(const QString &)> mayPaste;
+    /** Writes this at the prompt as if pasted, without anything that could run it: no new line, no control character. */
+    void insertLine(const QString &text);
     /**
      * The folder the shell is in, asked with a command the user does not see;
      * `then` gets it, or an empty string if the shell is busy or does not answer within 3 seconds.
@@ -128,6 +132,10 @@ protected:
         QWidget::focusInEvent(e);
         emit focused();
     }
+    void focusOutEvent(QFocusEvent *) override;
+    /** What an input method makes (Chinese, Japanese, dead keys, Compose): the text it settles on goes to the shell. */
+    void inputMethodEvent(QInputMethodEvent *) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     void leaveEvent(QEvent *) override;
     void wheelEvent(QWheelEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
@@ -174,6 +182,10 @@ private:
     static void onOutput(const char *, size_t, void *);
 #if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 2
     static int onOsc(int command, VTermStringFragment frag, void *self);
+    /** The piece of a string libvterm hands over; nothing if its length is not a true one (see SequenceGuard). */
+    static QByteArray piece(const VTermStringFragment &frag) {
+        return frag.len < (1u << 29) ? QByteArray(frag.str, qsizetype(frag.len)) : QByteArray();
+    }
 #endif
     static int onBell(void *self);
     void oscNotify(int command, const QByteArray &body);
@@ -202,6 +214,18 @@ private:
     void scrollTo(double y);
     /** The oldest lines dropped past the setting's number. */
     void trimScrollback();
+    /** Output arrived while the view was scrolled back: the button that goes to the bottom says so. */
+    bool unseen = false;
+    /** That button: where it is (empty if none), and drawing it. */
+    QRect bottomRect() const;
+    void paintBottom(QPainter &p);
+    /** That many of the oldest lines are gone: the selection and the matches stay on their text. */
+    void follow(qint64 gone);
+
+    /** The text an input method is still making, drawn at the cursor. */
+    QString composing;
+    QRect cursorRect() const;
+    void paintComposing(QPainter &p);
 
     /**
      * The mouse of a program that asked for it (htop, mc, vim with mouse=a, tmux): libvterm says which reports it wants
@@ -293,11 +317,12 @@ private:
      * What must not reach libvterm, found in what arrives; it reads the sequences as libvterm does, across the pieces
      * they come in. REP (CSI n b: the last character again, n times): libvterm loops for ever if there is no character
      * yet, and writes outside the line with a wide one. The parameters of a sequence past MAX_ARGUMENTS: libvterm has
-     * room for 16, writes the others over its own memory, and may read two past the last.
+     * room for 16, writes the others over its own memory, and may read two past the last. A control character after an
+     * ESC in a string (a title, a link): libvterm would give the string a length of -1, a gigabyte to read.
      */
     struct SequenceGuard {
         static constexpr int MAX_ARGUMENTS = 14;
-        /** From `at` up to `end`: the final "b" of a REP, with how many times, or parameters to drop (`count` 0). */
+        /** From `at` up to `end`: the final "b" of a REP, with how many times, or what to drop (`count` 0). */
         struct Found {
             qsizetype at, end;
             int count;

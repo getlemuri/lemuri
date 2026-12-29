@@ -61,6 +61,19 @@ jobs:
       - name: AddressSanitizer and UBSan
         run: tests/sanitize.sh address
 
+  # The parsers anyone can feed, the terminal among them, with random input for a minute (tests/fuzz/README.md).
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev qt6-base-dev qt6-qpa-plugins libvterm-dev \
+              libxcb1-dev libssh-dev libargon2-dev libssl-dev cmake ninja-build fonts-dejavu-core
+      - name: Fuzz
+        run: tests/fuzz.sh 60
+
   # The package of debian/, as a PPA or the Debian archive would build it: in /usr, without the updater. lintian
   # says what Debian would object to; the package must install, find its backend and answer.
   debian:

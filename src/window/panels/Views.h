@@ -16,11 +16,14 @@ class QTableWidget;
 class QTimer;
 class QVBoxLayout;
 class Session;
+struct Todo;
 class TabStrip;
 
 /**
  * The hosts of Hosts (all but the received ones), of a folder (subfolders included) or the received ones: a toolbar,
- * then a table with state, address, system, the fullest disk and the open sessions. A double click shows the host.
+ * then what the servers need today (updates of security, a reboot, a full disk, not reachable: a click on one leaves only
+ * those), then a table with state, address, system, updates, the fullest disk and the open sessions. A click on a
+ * column's head sorts by it, once more the other way, once more not at all. A double click shows the host.
  */
 class HostListView : public QWidget {
     Q_OBJECT
@@ -31,7 +34,13 @@ public:
 private:
     void fill();
     void refreshDisks();
+    void refreshUpdates();
+    void refreshTodo();
+    /** The hosts of the page that the search lets through, whatever they need. */
+    QStringList found() const;
+    /** Those in the table: only the ones with the need chosen, in the order chosen. */
     QStringList shown() const;
+    void sortBy(int column);
     QString selected() const;
 
     Model *model;
@@ -41,6 +50,16 @@ private:
     QLineEdit *search;
     QTableWidget *table;
     QList<QPushButton *> needSelection;
+    enum Need { Security, Reboot, DiskFull, Unreachable, NEEDS };
+    static bool needs(const Todo &t, int need);
+    QPushButton *needButtons[NEEDS] = {};
+    QPushButton *openAll;
+    QLabel *todoNote;
+    /** The need chosen, -1 for none; the column sorted by, -1 for none. */
+    int need = -1, sorted = -1;
+    bool descending = false;
+    /** The readings come one by one when the page opens: the table is made again once for many. */
+    QTimer *soon;
 };
 
 /** The CPU columns of the summary: newest on the right. */

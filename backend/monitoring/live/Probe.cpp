@@ -37,9 +37,9 @@ void Probe::every(int n) {
     changed.notify_all();
 }
 
-void Probe::all() {
+void Probe::all(bool knock) {
     std::lock_guard<std::mutex> l(m);
-    if (launched) test(targets);
+    if (launched) test(targets, knock);
 }
 
 void Probe::list(const QList<Target> &l) {
@@ -78,11 +78,11 @@ void Probe::clock() {
 }
 
 /** With the lock held. POOL workers take the hosts in turn; the outcomes all together once each is known. */
-void Probe::test(const QList<Target> &l) {
+void Probe::test(const QList<Target> &l, bool knock) {
     if (l.isEmpty() || stopped) return;
     for (const Target &t : l) tried.insert(t.id, t.address + ":" + QString::number(t.port));
     Outcomes give = outcomes;
-    Connected open = connected;
+    Connected open = knock ? nullptr : connected;
     rounds.start([this, l, give, open] {
         QHash<QString, Host::Reach> states;
         std::mutex guard;

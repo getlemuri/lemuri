@@ -23,6 +23,8 @@ public:
     void editHost(const QString &id);
     void duplicateHost(const QString &id);
     void moveHost(const QString &id);
+    /** Marks these servers as in production, or no longer. */
+    void setProduction(const QStringList &ids, bool on);
     void removeHost(const QString &id);
     void sendHost(const QString &id);
     void sshImport(const QString &folder);
@@ -52,7 +54,7 @@ public:
      */
     QMenu *recentMenu();
     /** Ctrl+Shift+O on `window`: recentMenu over it. A shortcut works only while its window is visible, so each window
-     *  (the normal one and the ghost) has its own. */
+     *  (the normal one and the ghost) has its own. Ctrl+Shift+K, the same way: the saved commands. */
     void recentShortcut(QWidget *window);
     /** A launch group made (index -1) or changed: its name and its servers, ticked and in order. */
     void editLaunch(int index);
@@ -61,6 +63,10 @@ public:
     void recentBeside(QWidget *button);
     /** Right click on a terminal: copy, paste, split, upload, close the pane. */
     QMenu *terminalMenu(Session *s);
+    /** Typing in all the parts of a tab, on or off; with a server in production among them, asked first. */
+    void toggleSync(Session *tab);
+    /** The saved commands, to write one at the prompt of this terminal; then to make, edit and delete them. */
+    QMenu *commandMenu(Session *s);
     /** The forwards of a terminal's host: each one started or stopped with a click, opened in the browser, managed. */
     QMenu *tunnelMenu(Session *s);
     /** The forwards of a host, added, changed and removed; saved with the host. */

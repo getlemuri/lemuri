@@ -4,11 +4,39 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-29
+
+### Added
+- The list of servers says what they need today: how many have security updates, are to be rebooted, have a disk over
+  80% or cannot be reached. A click leaves only those, and opens them side by side. A new column shows each server's
+  updates and reboot, with when they were read; a click on a column's head sorts by it. Updates are read at most once an
+  hour, only from servers Lemuri has just signed in to, or with Check now.
+- Input methods write in the terminal: Chinese, Japanese and Korean, and what a dead key, Compose or an emoji picker
+  makes through them. What is being composed shows at the cursor.
+- Settings › Appearance says how much memory the scrollback may take for each terminal.
+- A notification when a server that answered stops (after two checks in a row, the second a minute later), when it is
+  back, and when a disk goes over 90%, once until it has room again. All the servers at once are one notification:
+  this computer's network. Settings › Servers turns them off.
+- Saved commands: from the button over a terminal, its right click menu or Ctrl+Shift+K, a command is written at the
+  prompt; Enter stays yours. What changes each time is written as {{service}} and asked. In a tab that types in all its
+  parts, Lemuri first shows the command and the terminals it goes to.
+- Servers can be marked as in production, one by one or a folder at a time: their terminals have a red band and border,
+  and pasting more than one line, or typing in all the parts of a tab at once, asks first.
+
 ### Changed
+- The pointer becomes a hand over the lines of a menu that can be clicked.
+- A terminal scrolled back stays where it is while new output arrives (tail -f, a build, docker logs -f), with a button
+  "New output" that goes to the bottom, as typing does. The search stays on its match too.
 - The + beside the tabs always opens a local shell; it used to open another session of the server in view.
   A second terminal of the same server is now in the menu of the host, Open another console.
 
 ### Fixed
+- A title or a link from a server, or in a file shown with cat, with a control character after the ESC meant to end it
+  made Lemuri read far outside its memory and close. Found by the new fuzz test of the terminal.
+- Why a connection failed is shown whole: on more than one line, its first and last were cut.
+- With the scrollback full, the selection and the matches of a search no longer slide off their text as lines go.
+- With two tabs of the same host, or two local shells, a click on the other tab lit it but left the terminal
+  of the previous one in view. It now shows its own.
 - A terminal made narrower and then wider again gets its long lines back: they are broken again at the new width, on
   the screen and in the scrollback, instead of staying cut. Also when the size changes under vim, less or htop.
 - A program or a server could freeze Lemuri, or close it, with the sequence that repeats a character (CSI b).

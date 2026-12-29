@@ -1,3 +1,16 @@
+lemuri (0.2.3-1) unstable; urgency=high
+
+  * Output from a server, or a file shown with cat, no longer closes or
+    freezes Lemuri: three sequences that did are fixed.
+  * The list of servers says what they need today: updates, reboots, disks.
+  * Notifications for servers down and full disks; saved commands.
+  * Servers in production: a red band, and a question before pasting lines.
+  * A terminal scrolled back stays there while new output arrives.
+  * Input methods write in the terminal; long lines come back when widened.
+  * A click on another tab of the same host shows its own terminal.
+
+ -- Lemuri contributors <noreply@getlemuri.github.io>  Tue, 29 Dec 2026 10:00:00 +0000
+
 lemuri (0.2.2-1) unstable; urgency=medium
 
   * Tunnels for each host: local, remote and SOCKS, started with the terminal.

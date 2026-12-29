@@ -8,8 +8,9 @@ The parsers that anyone can feed, run by libFuzzer (clang) with AddressSanitizer
 | `FuzzEnvelope` | pasted text: a host envelope, a key card, the parcel inside | whoever sends a mail or a chat message |
 | `FuzzKnownHosts` | the `~/.ssh` files of a backup: kinds, `known_hosts` merge, markers, commands in a config | whoever made the backup |
 | `FuzzSshConfig` | `~/.ssh/config` as the import of hosts reads it, with `Include` | the user's own file, or one copied from elsewhere |
+| `FuzzTerminal` | what the terminal shows, with changes of size, the wheel and drawing in between | any server, or a file shown with `cat` |
 
-    tests/fuzz.sh 300        # each target for 300 s
+    tests/fuzz.sh 300        # every target at once, for 300 s
 
 A finding is saved in `build-fuzz/` as `crash-…` or `timeout-…`. Run the target on it alone to see the stack:
 

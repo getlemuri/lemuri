@@ -2,6 +2,7 @@
 
 #include "app/core/Backend.h"
 #include "app/core/Model.h"
+#include "dialogs/Commands.h"
 #include "dialogs/Settings.h"
 #include "dialogs/Team.h"
 #include "terminal/TerminalView.h"
@@ -130,6 +131,23 @@ void Shots::act(MainWindow *window, Model *model, Backend *backend, const QStrin
         model->setLaunchGroups({{"Deploy", {"h4", "h5", "h3"}}}, false);
         QTimer::singleShot(0, window, [actions] { actions->editLaunch(0); });
     }
+    else if (a == "commands" || a == "command") {
+        // Made-up saved commands: their menu over a terminal, the dialog of one, or (command:write) of its variables.
+        model->setSavedCommands({{"Follow a service", "journalctl -fu {{service}} -n {{lines}}"}, {"Disks", "df -h"}, {"Listening ports", "ss -tlnp"}}, false);
+        QTimer::singleShot(600, window, [=] {
+            Session *s = model->sessions().value(0);
+            if (a == "command" && arg.isEmpty()) return CommandsDialog::edit(model, window, 0);
+            if (!s) return;
+            if (a == "command") return CommandsDialog::write(model, window, s, model->savedCommands()[0]);
+            QMenu *menu = actions->commandMenu(s);
+            menu->popup(window->mapToGlobal(QPoint(300, 120)));
+        });
+    }
+    else if (a == "paste") {
+        // Two lines pasted into the terminal in view: on a server in production, the question before.
+        for (Session *s : model->sessions())
+            if (s->view && model->mayPaste) return void(model->mayPaste(s, "systemctl stop nginx\nrm -rf /var/cache/nginx/*\n"));
+    }
     else if (a == "recent") {
         // The menu of Ctrl+Shift+O, open over the window.
         QMenu *menu = actions->recentMenu();
@@ -197,6 +215,23 @@ void Shots::act(MainWindow *window, Model *model, Backend *backend, const QStrin
         if (QWidget *ghost = window->ghostWindow())
             for (IconButton *b : ghost->findChildren<IconButton *>())
                 if (b->toolTip() == T(("ghost.dock." + arg).toLatin1().constData())) b->click();
+    } else if (a == "todo") {
+        // Made-up readings, one server for each thing to do; with an argument, that button of the list pressed.
+        const double now = double(QDateTime::currentMSecsSinceEpoch());
+        int n = 0;
+        for (const Host &h : model->hosts()) {
+            const double used = n == 0 ? 91 : 40;
+            const QJsonObject disk{{"dot", "/"}, {"totalKb", 1e8}, {"usedKb", used * 1e6}, {"freeKb", (100 - used) * 1e6}};
+            emit backend->event("metrics", {{"host", h.id}, {"result", QJsonObject{{"when", now}, {"error", QJsonValue()},
+                                {"resources", QJsonObject{{"disks", QJsonArray{disk}}}}}}});
+            model->keepUpdates(h.id, {{"packages", n * 12}, {"security", n == 2 ? 4 : 0}, {"reboot", n != 1}, {"when", now - n * 3600e3}});
+            n++;
+        }
+        if (!arg.isEmpty())
+            QTimer::singleShot(400, window, [window, arg] {
+                for (QPushButton *b : window->findChildren<QPushButton *>())
+                    if (b->isCheckable() && b->text().startsWith(arg)) b->click();
+            });
     } else if (a == "split" || a == "exit") {
         // A local shell split right, then its right part split down; "exit" ends the last part afterwards.
         Session *s = model->openLocal();

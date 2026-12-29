@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 # The version of Lemuri: the app, the backend, the packages and the release tags (v0.1.2) all take it from here.
-project(lemuri VERSION 0.2.2 LANGUAGES CXX)
+project(lemuri VERSION 0.2.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,7 +30,7 @@ endif()
 # LEMURI_FUZZ (clang): every library instrumented for libFuzzer and ASan; the targets are at the end.
 option(LEMURI_FUZZ "Build the fuzz targets (needs clang)" OFF)
 if(LEMURI_FUZZ)
-    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer)
+    add_compile_options(-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
 endif()
 # LEMURI_COVERAGE: gcov data for gcovr (tests/coverage.sh).
@@ -74,6 +74,7 @@ add_library(lemuri-ui STATIC
     src/window/main/MainWindow.cpp
     src/window/main/Splash.cpp
     src/window/panels/Views.cpp
+    src/dialogs/Commands.cpp
     src/dialogs/Settings.cpp
     src/dialogs/Team.cpp
     src/dialogs/Tunnels.cpp
@@ -126,6 +127,7 @@ add_library(lemuri-backend-parts OBJECT
     backend/sessions/terminals/LocalShell.cpp
     backend/sessions/terminals/Sessions.cpp
     backend/sessions/transfers/Transfers.cpp
+    backend/monitoring/live/Alerts.cpp
     backend/monitoring/live/Metrics.cpp
     backend/monitoring/live/Monitor.cpp
     backend/monitoring/live/Probe.cpp
@@ -196,6 +198,9 @@ if(LEMURI_FUZZ)
         target_link_options(${f} PRIVATE -fsanitize=fuzzer)
         target_link_libraries(${f} PRIVATE lemuri-backend)
     endforeach()
+    add_executable(FuzzTerminal tests/fuzz/FuzzTerminal.cpp)
+    target_link_options(FuzzTerminal PRIVATE -fsanitize=fuzzer)
+    target_link_libraries(FuzzTerminal PRIVATE lemuri-ui)
 endif()
 
 # cmake --install build --prefix <dir>.

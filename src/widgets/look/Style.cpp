@@ -3,6 +3,7 @@
 #include "widgets/look/Theme.h"
 
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyleFactory>
@@ -12,7 +13,24 @@ Style::Style() : QProxyStyle(QStyleFactory::create("Fusion")) {}
 
 void Style::polish(QWidget *widget) {
     QProxyStyle::polish(widget);
-    if (qobject_cast<QMenu *>(widget)) widget->setAttribute(Qt::WA_TranslucentBackground);
+    if (!qobject_cast<QMenu *>(widget)) return;
+    widget->setAttribute(Qt::WA_TranslucentBackground);
+    widget->installEventFilter(this);
+}
+
+void Style::unpolish(QWidget *widget) {
+    if (qobject_cast<QMenu *>(widget)) widget->removeEventFilter(this);
+    QProxyStyle::unpolish(widget);
+}
+
+bool Style::eventFilter(QObject *o, QEvent *e) {
+    if (e->type() == QEvent::MouseMove || e->type() == QEvent::Enter)
+        if (auto *menu = qobject_cast<QMenu *>(o)) {
+            const QAction *a = menu->actionAt(static_cast<QSinglePointEvent *>(e)->position().toPoint());
+            const Qt::CursorShape shape = a && a->isEnabled() && !a->isSeparator() ? Qt::PointingHandCursor : Qt::ArrowCursor;
+            if (menu->cursor().shape() != shape) menu->setCursor(shape);
+        }
+    return QProxyStyle::eventFilter(o, e);
 }
 
 void Style::drawPrimitive(PrimitiveElement element, const QStyleOption *option, QPainter *painter, const QWidget *widget) const {

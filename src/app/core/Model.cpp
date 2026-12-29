@@ -35,6 +35,7 @@ Host Host::from(const QJsonObject &o) {
     h.jump = o["jump"].toString();
     h.port = o["port"].toInt(22);
     h.received = o["received"].toBool();
+    h.production = o["production"].toBool();
     return h;
 }
 
@@ -213,6 +214,8 @@ void Model::onEvent(const QString &name, const QJsonObject &m) {
         if (s && s->view) s->view->setStalled(m["stalled"].toBool(), m["ms"].toInt());
     } else if (name == "hosts") {
         showHosts(m);
+    } else if (name == "alert") {
+        if (alerts) showAlert(m);
     } else if (name == "metrics") {
         d.metrics.insert(m["host"].toString(), m["result"].toObject());
         emit metricsChanged(m["host"].toString());
@@ -278,7 +281,41 @@ void Model::onEvent(const QString &name, const QJsonObject &m) {
     }
 }
 
+void Model::showAlert(const QJsonObject &m) {
+    constexpr int NAMED = 5;
+    QStringList names;
+    QString id;
+    for (const QJsonValue &v : m["hosts"].toArray())
+        if (const Host *h = host(v.toString())) {
+            names << h->name;
+            id = h->id;
+        }
+    const QString kind = m["kind"].toString(), count = QString::number(names.size());
+    if (names.isEmpty() && kind != "networkBack") return;
+    if (names.size() != 1) id.clear();
+    QString list = names.mid(0, NAMED).join(", ");
+    if (names.size() > NAMED) list += "…";
+    if (kind == "down") {
+        emit alerted(id, id.isEmpty() ? T("alert.down.many", count) : T("alert.down", list), id.isEmpty() ? list : T("alert.down.text"));
+    } else if (kind == "up") {
+        emit alerted(id, id.isEmpty() ? T("alert.up.many", count) : T("alert.up", list), id.isEmpty() ? list : QString());
+    } else if (kind == "network") {
+        emit alerted({}, T("alert.network"), T("alert.network.text"));
+    } else if (kind == "networkBack") {
+        emit alerted({}, T("alert.networkBack"), {});
+    } else if (kind == "disk") {
+        emit alerted(id, T("alert.disk", list), T("alert.disk.text", m["mount"].toString(), QString::number(int(m["used"].toDouble() * 100))));
+    }
+}
+
 void Model::showHosts(const QJsonObject &m) {
+    auto marked = [this] {
+        QSet<QString> ids;
+        for (const Host &h : d.hosts)
+            if (h.production) ids << h.id;
+        return ids;
+    };
+    const QSet<QString> before = marked();
     d.hosts.clear();
     for (const QJsonValue &v : m["hosts"].toArray()) d.hosts.append(Host::from(v.toObject()));
     d.folders.clear();
@@ -291,6 +328,8 @@ void Model::showHosts(const QJsonObject &m) {
         d.position = Position{};
     emit hostsChanged();
     emit positionChanged();
+    // The open terminals are drawn again with their new colour.
+    if (marked() != before && !d.sessions.isEmpty()) emit sessionsChanged();
 }
 
 void Model::refreshTeam() {
@@ -311,6 +350,44 @@ void Model::refreshTeam() {
         d.deliveries = int(d.deliveryList.size());
         emit teamChanged();
     });
+}
+
+void Model::keepUpdates(const QString &id, const QJsonObject &updates) {
+    // A reading that failed does not erase the last good one: its time says how old it is.
+    if (updates.isEmpty() || updates["error"].isString()) return;
+    d.updates.insert(id, updates);
+    emit updatesChanged(id);
+}
+
+void Model::readUpdates(const QString &id) {
+    const QJsonObject m = d.metrics.value(id);
+    if (m.isEmpty() || m["error"].isString() || !m["resources"].isObject() || d.updatesAsked.contains(id)) return;
+    const bool force = d.updatesAgain.remove(id);
+    const qint64 when = qint64(d.updates.value(id)["when"].toDouble());
+    if (!force && QDateTime::currentMSecsSinceEpoch() - when < UPDATES_EVERY_MS) return;
+    d.updatesAsked.insert(id);
+    request("host.updates", {{"host", id}, {"force", force}}, [this, id](const QJsonValue &v) {
+        d.updatesAsked.remove(id);
+        keepUpdates(id, v.toObject());
+    }, [this, id](const QString &) { d.updatesAsked.remove(id); });
+}
+
+Todo Model::todo(const QString &id) const {
+    Todo t;
+    const Host *h = host(id);
+    if (!h) return t;
+    t.offline = h->reach == Host::Reach::Offline;
+    for (const QJsonValue &v : d.metrics.value(id)["resources"].toObject()["disks"].toArray()) {
+        const double used = v["usedKb"].toDouble(), free = v["freeKb"].toDouble();
+        t.disk = t.disk || (used > 0 && used / (used + free) >= Todo::DISK_FULL);
+    }
+    const QJsonObject u = d.updates.value(id);
+    if (u.isEmpty()) return t;
+    t.packages = u["packages"].toInt(-1);
+    t.security = u["security"].toInt(-1);
+    t.reboot = u["reboot"].toBool();
+    t.when = qint64(u["when"].toDouble());
+    return t;
 }
 
 const Host *Model::host(const QString &id) const {
@@ -368,6 +445,12 @@ Session *Model::create(const QString &hostId, Session *owner, std::function<void
     s->started = QDateTime::currentMSecsSinceEpoch();
     s->view = new TerminalView;
     s->view->setTypesCommands(typing);
+    // A synced paste reaches every part: one in production is enough to ask.
+    s->view->mayPaste = [this, s](const QString &text) {
+        const Host *own = host(s->hostId);
+        const bool guarded = s->tab()->synced ? production(s->tab()) : own && own->production;
+        return !guarded || !mayPaste || mayPaste(s, text);
+    };
     // What is typed goes to the shell, or to every part of the tab when it is synced.
     connect(s->view, &TerminalView::input, this, [this, s](const QByteArray &bytes) {
         QList<Session *> to = s->tab()->synced ? s->tab()->panes() : QList<Session *>{s};
@@ -739,6 +822,14 @@ void Model::disconnectHost(const QString &hostId) {
         if (s->hostId == hostId) stop(s);
 }
 
+bool Model::production(Session *tab) const {
+    const QList<Session *> parts = tab->panes();
+    return std::any_of(parts.begin(), parts.end(), [this](Session *p) {
+        const Host *h = host(p->hostId);
+        return h && h->production;
+    });
+}
+
 void Model::setSynced(Session *tab, bool on) {
     tab->synced = on;
     emit sessionsChanged();
@@ -812,6 +903,14 @@ void Model::setLaunchGroups(const QList<LaunchGroup> &groups, bool save) {
     QJsonArray all;
     for (const LaunchGroup &g : groups) all.append(QJsonObject{{"name", g.name}, {"hosts", QJsonArray::fromStringList(g.hosts)}});
     request("prefs.put", {{"node", "ui"}, {"values", QJsonObject{{"launchGroups", QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact))}}}});
+}
+
+void Model::setSavedCommands(const QList<SavedCommand> &commands, bool save) {
+    d.commands = commands;
+    if (!save) return;
+    QJsonArray all;
+    for (const SavedCommand &c : commands) all.append(QJsonObject{{"name", c.name}, {"text", c.text}});
+    request("prefs.put", {{"node", "ui"}, {"values", QJsonObject{{"savedCommands", QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact))}}}});
 }
 
 void Model::setTypesCommands(bool on) {

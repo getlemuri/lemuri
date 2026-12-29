@@ -896,6 +896,36 @@ def run(core, home, port, served, work):
             time.sleep(0.2)
         check(any(h["id"] == hid and h.get("state") == "ONLINE" for h in core.call("hosts")["hosts"]), "the test server is online")
         core.call("host.remove", host=closed)
+        # A server that answered and stops: told at the second round, once, and when it is back.
+        import socket
+
+        def listener(at=0):
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", at))
+            s.listen(16)
+            return s
+
+        def probed(state):
+            core.wait(lambda e: e.get("event") == "hosts" and any(h["id"] == brief and h.get("state") == state for h in e["hosts"]),
+                      "the brief server " + state)
+
+        s = listener()
+        at = s.getsockname()[1]
+        brief = core.call("host.save", host={"name": "brief", "address": "127.0.0.1", "port": at, "user": "x", "authMethod": "PASSWORD"})["id"]
+        probed("ONLINE")
+        s.close()
+        core.call("monitor.tryAll")
+        probed("OFFLINE")
+        core.call("monitor.tryAll")
+        a = core.wait(lambda e: e.get("event") == "alert" and e["kind"] == "down", "the alert of a server down")
+        check(a["hosts"] == [brief], "a server down is told at the second missed answer")
+        s = listener(at)
+        core.call("monitor.tryAll")
+        a = core.wait(lambda e: e.get("event") == "alert" and e["kind"] == "up", "the alert of a server back")
+        check(a["hosts"] == [brief], "and when it is back")
+        s.close()
+        core.call("host.remove", host=brief)
         check(core.call("monitor.probeMinutes", minutes=0) == 0 and core.call("monitor.probeMinutes") == 0, "probe set to never")
         check(core.call("monitor.probeMinutes", minutes=1) == 5, "every minute becomes every 5 minutes")
         core.call("monitor.probeMinutes", minutes=5)

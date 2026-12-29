@@ -2,6 +2,7 @@
 // The same cases as the first Lemuri's: both apps must read a server the same way.
 #include "base/core/Error.h"
 #include "base/system/Net.h"
+#include "monitoring/live/Alerts.h"
 #include "monitoring/live/Metrics.h"
 #include "monitoring/live/Probe.h"
 #include "monitoring/audit/SecurityAudit.h"
@@ -55,6 +56,78 @@ private slots:
         QCOMPARE(r["onForS"].toInteger(), 3600);
         QCOMPARE(r["disks"].toArray().size(), 2);
         QCOMPARE(r["disks"][0]["dot"].toString(), "/");
+    }
+
+    /** Alerts of a round where each host answers (+) or not (-), as "kind:hosts". */
+    static QStringList round(Alerts &a, const QStringList &hosts) {
+        QList<Alerts::Outcome> l;
+        for (const QString &h : hosts) l << Alerts::Outcome{h.mid(1), h.mid(1) + ":22", h[0] == '+'};
+        QStringList out;
+        for (const Alerts::Alert &x : a.probed(l)) {
+            QStringList ids;
+            for (const QJsonValue &v : x.json()["hosts"].toArray()) ids << v.toString();
+            out << x.json()["kind"].toString() + ":" + ids.join(",");
+        }
+        return out;
+    }
+
+    void aServerIsDownAfterTwoMissedAnswersAndToldOnce() {
+        Alerts a;
+        // Never seen answering: not news, however often it is silent.
+        for (int i = 0; i < 3; i++) QCOMPARE(round(a, {"+a", "+b", "-off"}), QStringList());
+        QCOMPARE(round(a, {"-a", "+b"}), QStringList());
+        QVERIFY(a.inDoubt());
+        QCOMPARE(round(a, {"+a", "+b"}), QStringList());  // a restart
+        QVERIFY(!a.inDoubt());
+        QCOMPARE(round(a, {"-a", "+b"}), QStringList());
+        QCOMPARE(round(a, {"-a", "+b"}), QStringList{"down:a"});
+        QCOMPARE(round(a, {"-a", "+b"}), QStringList());
+        QCOMPARE(round(a, {"+a", "+b"}), QStringList{"up:a"});
+        // Its address changed: it starts afresh.
+        QCOMPARE(round(a, {"-a", "+b"}), QStringList());
+        QCOMPARE(a.probed({{"a", "elsewhere:22", false}}).size(), 0);
+        QCOMPARE(a.probed({{"a", "elsewhere:22", false}}).size(), 0);
+    }
+
+    void allTheServersTogetherAreTheNetwork() {
+        Alerts a;
+        round(a, {"+a", "+b", "+c"});
+        QCOMPARE(round(a, {"-a", "-b", "-c"}), QStringList());
+        QCOMPARE(round(a, {"-a", "-b", "-c"}), QStringList{"network:a,b,c"});
+        QVERIFY(!a.inDoubt());
+        QCOMPARE(round(a, {"-a", "-b", "-c"}), QStringList());
+        // Back, but not all: the one still silent is told if it stays so.
+        QCOMPARE(round(a, {"+a", "+b", "-c"}), QStringList{"networkBack:"});
+        QVERIFY(a.inDoubt());
+        QCOMPARE(round(a, {"+a", "+b", "-c"}), QStringList{"down:c"});
+        // Two behind the same jump host are knocked on in one place: that is a server down.
+        Alerts j;
+        j.probed({{"x", "jump:22", true}, {"y", "jump:22", true}});
+        j.probed({{"x", "jump:22", false}, {"y", "jump:22", false}});
+        auto l = j.probed({{"x", "jump:22", false}, {"y", "jump:22", false}});
+        QCOMPARE(l.size(), 1);
+        QVERIFY(l[0].kind == Alerts::Kind::Down);
+    }
+
+    void aFullDiskIsToldOnceUntilItHasRoom() {
+        auto disk = [](const QString &mount, int used) { return QJsonObject{{"dot", mount}, {"usedKb", used}, {"freeKb", 100 - used}}; };
+        auto disks = [&](int root, int data) { return QJsonObject{{"disks", QJsonArray{disk("/", root), disk("/data", data)}}}; };
+        Alerts a;
+        QVERIFY(!a.disks("h", disks(89, 10)));
+        auto first = a.disks("h", disks(91, 95));
+        QVERIFY(first);
+        QCOMPARE(first->mount, "/data");
+        QVERIFY(!a.disks("h", disks(91, 95)));
+        QVERIFY(!a.disks("h", disks(88, 95)));  // still over the lower limit
+        QVERIFY(!a.disks("h", disks(90, 95)));
+        // Another start of the app: not told again.
+        Alerts later;
+        later.setTold(a.told());
+        QVERIFY(!later.disks("h", disks(91, 95)));
+        QVERIFY(!later.disks("h", disks(50, 95)));
+        QVERIFY(later.disks("h", disks(90, 95)));
+        later.forget("h");
+        QVERIFY(later.told().isEmpty());
     }
 
     void metricsFromANonLinuxReply() {

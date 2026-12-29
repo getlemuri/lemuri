@@ -1,12 +1,20 @@
 // The tabs and splits of the Model, against tests/fakecore.py.
 #include "app/core/Backend.h"
 #include "app/core/Model.h"
+#include "app/tools/Texts.h"
+#include "dialogs/Commands.h"
 #include "terminal/TabStrip.h"
 #include "terminal/TerminalView.h"
 #include "window/main/Actions.h"
 #include "window/panels/Views.h"
 
+#include <QClipboard>
+#include <QDialog>
+#include <QHeaderView>
 #include <QJsonArray>
+#include <QLabel>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QtTest>
 
 class ModelTest : public QObject {
@@ -284,6 +292,225 @@ private slots:
         emit console.findChild<TabStrip *>()->plusClicked();
         QCOMPARE(tabHosts(), (QStringList{"h1", "local"}));
         QCOMPARE(inView(), model->tabs().last());
+    }
+
+    void aClickOnATabOfTheSameHostShowsItsTerminal() {
+        Session *first = model->openLocal();
+        QWidget window;
+        Actions actions(model, &window);
+        ConsoleView console(model, &actions, Host::LOCAL);
+        auto *strip = console.findChild<TabStrip *>();
+        emit strip->plusClicked();
+        Session *second = model->tabs().last();
+        QVERIFY(second != first);
+        QTRY_VERIFY(connected(first) && connected(second));
+        QVERIFY(console.isAncestorOf(second->view));
+        // The position is the same, the local console: only the tab in view changes.
+        emit strip->currentChanged(0);
+        QCOMPARE(inView(), first);
+        QVERIFY(console.isAncestorOf(first->view));
+        QVERIFY(!console.isAncestorOf(second->view));
+        emit strip->currentChanged(1);
+        QVERIFY(console.isAncestorOf(second->view));
+        QVERIFY(!console.isAncestorOf(first->view));
+    }
+
+    /** A reading of a host's resources, with its disk that full (percent) or an error. */
+    void reading(const QString &id, int full, const QString &error = {}) {
+        const QJsonObject disk{{"dot", "/"}, {"totalKb", 100}, {"usedKb", full}, {"freeKb", 100 - full}};
+        emit backend->event("metrics", {{"host", id}, {"result", QJsonObject{
+            {"when", double(QDateTime::currentMSecsSinceEpoch())}, {"error", error.isEmpty() ? QJsonValue() : QJsonValue(error)},
+            {"resources", QJsonObject{{"disks", QJsonArray{disk}}}}}}});
+    }
+
+    int asked(const QString &op) {
+        int n = 0;
+        for (const QJsonValue &v : ask("fake.log").toArray()) n += v["op"] == op;
+        return n;
+    }
+
+    void updatesAreReadOnlyAfterAGoodReading() {
+        model->readUpdates("h1");
+        reading("h1", 10, "sign-in failed");
+        model->readUpdates("h1");
+        QCOMPARE(asked("host.updates"), 0);
+        reading("h1", 10);
+        model->readUpdates("h1");
+        model->readUpdates("h1");  // already being read
+        QCOMPARE(asked("host.updates"), 1);
+        const double now = double(QDateTime::currentMSecsSinceEpoch());
+        model->keepUpdates("h1", {{"packages", 5}, {"security", 2}, {"reboot", true}, {"when", now}});
+        model->readUpdates("h1");
+        QCOMPARE(asked("host.updates"), 1);
+        // A failed one leaves the good one; asked by hand, read again however recent.
+        model->keepUpdates("h1", {{"error", "no"}, {"when", now + 1}});
+        QCOMPARE(model->todo("h1").security, 2);
+        model->updatesAgain("h1");
+        model->readUpdates("h1");
+        QCOMPARE(asked("host.updates"), 2);
+    }
+
+    void theListSaysWhatTheServersNeedAndSortsByIt() {
+        const double now = double(QDateTime::currentMSecsSinceEpoch());
+        reading("h1", 40);
+        reading("h2", 85);
+        model->keepUpdates("h1", {{"packages", 0}, {"security", 0}, {"reboot", true}, {"when", now}});
+        model->keepUpdates("h2", {{"packages", 9}, {"security", QJsonValue()}, {"reboot", QJsonValue()}, {"when", now}});
+        QVERIFY(!model->todo("h1").disk && model->todo("h1").reboot && model->todo("h1").security == 0);
+        QVERIFY(model->todo("h2").disk && !model->todo("h2").reboot && model->todo("h2").security == -1);
+        QWidget window;
+        Actions actions(model, &window);
+        HostListView list(model, &actions, HostListView::All);
+        auto *table = list.findChild<QTableWidget *>();
+        auto names = [&] {
+            QStringList l;
+            for (int r = 0; r < table->rowCount(); r++) l << table->item(r, 1)->text();
+            return l;
+        };
+        QCOMPARE(names(), (QStringList{"alpha", "beta"}));
+        // The disk's head: the fullest first, then the other way, then as before.
+        for (const QStringList &want : {QStringList{"beta", "alpha"}, {"alpha", "beta"}, {"alpha", "beta"}}) {
+            emit table->horizontalHeader()->sectionClicked(6);
+            QCOMPARE(names(), want);
+        }
+        // The button of the full disks leaves only that server, until the disk has room again.
+        QPushButton *full = nullptr;
+        for (QPushButton *b : list.findChildren<QPushButton *>())
+            if (b->isCheckable() && !b->isHidden() && b->text().startsWith(T("hosts.todo.disk", 80))) full = b;
+        QVERIFY(full);
+        full->click();
+        QCOMPARE(names(), QStringList{"beta"});
+        reading("h2", 50);
+        QTRY_COMPARE(names(), (QStringList{"alpha", "beta"}));
+        QVERIFY(full->isHidden());
+    }
+
+    void alertsNameTheServerAndObeyTheSetting() {
+        QSignalSpy told(model, &Model::alerted);
+        emit backend->event("alert", {{"kind", "down"}, {"hosts", QJsonArray{"h1"}}});
+        QCOMPARE(told.size(), 1);
+        QCOMPARE(told[0][0].toString(), "h1");
+        // Many together: about no one of them. One no longer in the list: nothing to say.
+        emit backend->event("alert", {{"kind", "down"}, {"hosts", QJsonArray{"h1", "h2"}}});
+        QCOMPARE(told.size(), 2);
+        QCOMPARE(told[1][0].toString(), QString());
+        QCOMPARE(told[1][2].toString(), "alpha, beta");
+        emit backend->event("alert", {{"kind", "disk"}, {"hosts", QJsonArray{"gone"}}, {"mount", "/"}, {"used", 0.95}});
+        QCOMPARE(told.size(), 2);
+        model->setAlerts(false);
+        emit backend->event("alert", {{"kind", "down"}, {"hosts", QJsonArray{"h1"}}});
+        QCOMPARE(told.size(), 2);
+    }
+
+    void variablesOfASavedCommand() {
+        // The shell's own braces are left alone.
+        QCOMPARE(CommandsDialog::variables("echo ${HOME} {a,b} {1..3} | awk '{print $1}'; docker ps --format '{{.Names}}'"), QStringList());
+        QCOMPARE(CommandsDialog::variables("ssh {{host}} journalctl -u {{ unità 2 }} {{host}}"), (QStringList{"host", "unità 2"}));
+        QCOMPARE(CommandsDialog::filled("a {{x}} {{y}} {{x}}", {{"x", "{{y}}"}}), "a {{y}} {{y}} {{y}}");
+        QCOMPARE(CommandsDialog::filled("a {{x}}!", {{"x", "1"}}), "a 1!");
+    }
+
+    /** What the fake backend was given to type, by session. */
+    QStringList typed(Session *s) {
+        QString all;
+        for (const QJsonValue &v : ask("fake.log").toArray())
+            if (v["op"] == "session.input" && v["session"] == s->backend) all += v["data"].toString();
+        return {all};
+    }
+
+    void aSavedCommandIsWrittenAndNeverRun() {
+        QWidget window;
+        Session *a = model->openSession("h1");
+        Session *b = model->split(a, true, "h2");
+        QTRY_VERIFY(connected(a) && connected(b));
+        // Even with new lines in it (a file of preferences edited by hand).
+        CommandsDialog::write(model, &window, a, {"disks", "df -h\r\n\x1b[31m; ls\n"});
+        QCOMPARE(typed(a), QStringList{"df -h[31m; ls"});
+        QCOMPARE(typed(b), QStringList{""});
+        // Synced: a dialog first, which says where; accepted, in both.
+        model->setSynced(a->tab(), true);
+        for (bool accept : {false, true}) {
+            QTimer::singleShot(0, this, [&] {
+                auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(d);
+                if (accept) d->accept();
+                else d->reject();
+            });
+            CommandsDialog::write(model, &window, a, {"up", "uptime"});
+            QCOMPARE(typed(b), QStringList{accept ? "uptime" : ""});
+        }
+        QCOMPARE(typed(a), QStringList{"df -h[31m; lsuptime"});
+    }
+
+    void pastingLinesInProductionAsksFirst() {
+        QJsonObject list = ask("hosts").toObject();
+        QJsonArray hosts = list["hosts"].toArray();
+        QJsonObject beta = hosts[1].toObject();
+        beta["production"] = true;
+        hosts[1] = beta;
+        list["hosts"] = hosts;
+        Session *a = model->openSession("h1");
+        Session *b = model->split(a, true, "h2");
+        QTRY_VERIFY(connected(a) && connected(b));
+        QSignalSpy drawn(model, &Model::sessionsChanged);
+        emit backend->event("hosts", list);
+        QCOMPARE(drawn.size(), 1);  // the open terminals take their red band
+        QVERIFY(model->production(a->tab()));
+        int asked = 0;
+        bool answer = false;
+        model->mayPaste = [&](Session *, const QString &) {
+            asked++;
+            return answer;
+        };
+        auto paste = [](Session *s, const QString &text) {
+            QApplication::clipboard()->setText(text);
+            s->view->pasteClipboard();
+        };
+        paste(b, "one");  // a single line waits for Enter: not asked
+        QCOMPARE(asked, 0);
+        paste(b, "rm x\nrm y");
+        QCOMPARE(asked, 1);
+        QCOMPARE(typed(b), QStringList{"one"});
+        paste(a, "p\n");
+        QCOMPARE(asked, 1);  // alpha is not in production
+        QCOMPARE(typed(a), QStringList{"p\r"});
+        // Synced, what is pasted in alpha reaches beta.
+        model->setSynced(a->tab(), true);
+        paste(a, "q\n");
+        QCOMPARE(asked, 2);
+        answer = true;
+        paste(a, "q\n");
+        QCOMPARE(typed(b), QStringList{"oneq\r"});
+    }
+
+    void theReasonOfAFailedConnectionIsNotCut() {
+        QWidget window;
+        Actions actions(model, &window);
+        ConsoleView console(model, &actions, "h1");
+        Session *s = model->openSession("h1");
+        QTRY_VERIFY(connected(s));
+        for (const QSize &size : {QSize(1200, 700), QSize(330, 500)}) {
+            console.resize(size);
+            console.show();
+            s->everConnected = false;
+            s->state = Session::State::Error;
+            s->error = "the server refuses the connection. SSH is not running on that port, or the port is wrong. " + QString("word ").repeated(30);
+            emit model->sessionChanged(s);
+            QTest::qWait(50);
+            QLabel *why = nullptr;
+            for (QLabel *l : console.findChildren<QLabel *>("why"))
+                if (l->isVisible()) why = l;
+            QVERIFY(why);
+            QVERIFY2(why->height() >= why->heightForWidth(why->width()), qPrintable(QString("%1 < %2").arg(why->height()).arg(why->heightForWidth(why->width()))));
+            QVERIFY(why->width() <= size.width());
+        }
+    }
+
+    void savedCommandsAreKept() {
+        model->setSavedCommands({{"disks", "df -h"}});
+        QCOMPARE(asked("prefs.put"), 1);
+        model->setSavedCommands({}, false);
+        QCOMPARE(asked("prefs.put"), 1);
     }
 
     void exitInALocalTabClosesIt() {
