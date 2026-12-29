@@ -284,33 +284,45 @@ std::vector<TerminalView::SequenceGuard::Found> TerminalView::SequenceGuard::fin
         if (c == 0x00 || c == 0x7f) continue;
         if (c == 0x18 || c == 0x1a) in = In::Text;
         else if (c == 0x1b) {
-            // One inside a string goes with it: read from there, it means the same again.
+            // One inside a string goes with it, as long as it may still end it.
             if (!string) start = i;
-            in = string ? In::StringEscape : In::Escape;
+            in = in == In::String || (string && !OLD_PARSER) ? In::StringEscape : In::Escape;
             intermediate = false;
         } else if (c < 0x20) {
-            if (c == '\a' && string) in = In::Text;
-        } else if (in == In::StringEscape || (in == In::Escape && intermediate)) {
-            // ESC \ ends a string; any other sequence drops it, and "[" does not start one there.
-            if (c <= 0x2f) {
+            if (OLD_PARSER && in == In::StringEscape) continue;
+            if (c == '\a' && in == In::StringEscape) {
+                // The string is over, the ESC is not: what follows is read after it.
                 in = In::Escape;
-                intermediate = true;
-            } else if (c < 0x7f) {
+                start = b.lastIndexOf('\x1b', i);
+            } else if (c == '\a' && string) in = In::Text;
+        } else if (!OLD_PARSER && (in == In::StringEscape || (in == In::Escape && intermediate))) {
+            // ESC \ ends a string; any other sequence drops it, and "[" does not start one there. It does after a
+            // character that is not ASCII, which drops the string and leaves the ESC waiting.
+            if (c <= 0x2f || c >= 0x80) {
+                if (in == In::StringEscape) start = b.lastIndexOf('\x1b', i);
+                in = In::Escape;
+                if (c <= 0x2f) intermediate = true;
+            } else {
                 in = In::Text;
                 if (c == '8') found.push_back({i + 1, i + 1, CURSOR_BACK});
             }
-        } else if (in == In::Escape) {
+        } else if (in == In::Escape || in == In::StringEscape) {
             if (c == '[') {
                 in = In::Leader;
                 plain = true;
                 arguments = 1;
                 count = 0;
-            } else if (c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_') in = In::String;
-            else if (c <= 0x2f) intermediate = true;
-            else if (c < 0x7f) {
+            } else if (c == 'P') in = OLD_PARSER ? In::String : In::DcsCommand;
+            else if (c == ']' || (!OLD_PARSER && (c == 'X' || c == '^' || c == '_'))) in = In::String;
+            else if (c <= 0x2f || c >= 0x80) {
+                in = In::Escape;
+                if (c <= 0x2f) intermediate = true;
+            } else {
                 in = In::Text;
                 if (c == '8') found.push_back({i + 1, i + 1, CURSOR_BACK});
             }
+        } else if (in == In::DcsCommand) {
+            if (c >= 0x40 && c < 0x7f) in = In::String;
         } else if (in != In::String) {
             if (sequence(c)) {
                 if (!found.empty() && found.back().count == 0 && found.back().end == i) found.back().end++;

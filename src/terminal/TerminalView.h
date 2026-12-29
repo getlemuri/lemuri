@@ -325,6 +325,11 @@ private:
         static constexpr int MAX_ARGUMENTS = 14;
         static constexpr int CURSOR_BACK = -1;
         /**
+         * libvterm 0.1 (Debian 12) reads otherwise: any sequence starts after an ESC in a string, "[" does also after an
+         * intermediate character, and ESC X, ESC ^ and ESC _ start no string.
+         */
+        static constexpr bool OLD_PARSER = VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3;
+        /**
          * From `at` up to `end`: the final "b" of a REP, with how many times, or what to drop (`count` 0). With
          * CURSOR_BACK nothing is dropped: there ends a sequence that may put a saved cursor back.
          */
@@ -339,7 +344,8 @@ private:
         QByteArray unfinished(const QByteArray &b) const { return in == In::Text || start < 0 ? QByteArray() : b.mid(start); }
 
     private:
-        enum class In { Text, Escape, Leader, Arguments, Intermediates, String, StringEscape } in = In::Text;
+        /** DcsCommand: after ESC P, up to its letter; not a string yet, an ESC there starts another sequence. */
+        enum class In { Text, Escape, Leader, Arguments, Intermediates, DcsCommand, String, StringEscape } in = In::Text;
         bool plain = true, intermediate = false;
         int arguments = 1, count = 0;
         /** The next character of a sequence; true if it is of a parameter too many. */
