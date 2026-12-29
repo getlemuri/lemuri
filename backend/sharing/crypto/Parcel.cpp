@@ -74,7 +74,7 @@ Parcel Parcel::fromJson(const QString &json, bool *ok) {
     p.message = string(o, "message");
     p.id = string(o, "id");
     if (o.contains("port") && !o["port"].isNull()) p.port = o["port"].isString() ? o["port"].toString().toInt() : o["port"].toInt();
-    p.when = o["when"].isString() ? o["when"].toString().toLongLong() : qint64(o["when"].toDouble());
+    p.when = o["when"].isString() ? o["when"].toString().toLongLong() : o["when"].toInteger();
     QString a = string(o, "authMethod");
     a = Legacy::authMethod(a);
     p.authMethod = a == "KEY" || a == "PASSWORD" || a == "AGENT" ? a : QString();
@@ -133,7 +133,7 @@ Host Parcel::asHost() const {
 
 QString DecidedEnvelopes::check(const Parcel &p, const QJsonObject &decided, qint64 now) {
     if (p.id.isNull() || p.when <= 0) return "sharing.envelope.old";
-    if (now - p.when > MAX_AGE_MS || p.when - now > DAY_MS) return "sharing.envelope.tooOld";
+    if (p.when < now - MAX_AGE_MS || p.when > now + DAY_MS) return "sharing.envelope.tooOld";
     if (decided.contains(p.id)) return "sharing.envelope.replay";
     return QString();
 }

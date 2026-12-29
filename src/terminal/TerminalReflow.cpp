@@ -300,7 +300,10 @@ std::vector<TerminalView::SequenceGuard::Found> TerminalView::SequenceGuard::fin
             if (c <= 0x2f) {
                 in = In::Escape;
                 intermediate = true;
-            } else if (c < 0x7f) in = In::Text;
+            } else if (c < 0x7f) {
+                in = In::Text;
+                if (c == '8') found.push_back({i + 1, i + 1, CURSOR_BACK});
+            }
         } else if (in == In::Escape) {
             if (c == '[') {
                 in = In::Leader;
@@ -309,12 +312,16 @@ std::vector<TerminalView::SequenceGuard::Found> TerminalView::SequenceGuard::fin
                 count = 0;
             } else if (c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_') in = In::String;
             else if (c <= 0x2f) intermediate = true;
-            else if (c < 0x7f) in = In::Text;
+            else if (c < 0x7f) {
+                in = In::Text;
+                if (c == '8') found.push_back({i + 1, i + 1, CURSOR_BACK});
+            }
         } else if (in != In::String) {
             if (sequence(c)) {
                 if (!found.empty() && found.back().count == 0 && found.back().end == i) found.back().end++;
                 else found.push_back({i, i + 1, 0});
             } else if (in == In::Text && c == 'b' && plain) found.push_back({i, i + 1, std::max(count, 1)});
+            else if (in == In::Text && c == 'l') found.push_back({i + 1, i + 1, CURSOR_BACK});
         }
     }
     return found;
@@ -343,22 +350,11 @@ void TerminalView::toScreen(const QByteArray &bytes) {
     const std::vector<SequenceGuard::Found> found = guard.find(all, done);
     size_t next = 0;
     // Up to there. A saved cursor put back (ESC 8, the end of vim) may be past the edge of a screen made smaller since:
-    // libvterm would then write outside its memory, so it is brought back inside before anything else.
-    struct Back {
-        QByteArray sequence;
-        qsizetype end = -1;  // of the next one in `all`
-    };
-    Back backs[] = {{"\x1b" "8"}, {"\x1b[?1048l"}, {"\x1b[?1049l"}};
+    // libvterm would then write outside its memory, so it is brought back inside before anything else. The guard says
+    // where: the same sequence can be written in many ways ("?01049l", a control character in its middle).
     auto put = [&](qsizetype upTo) {
         while (done < upTo) {
             qsizetype end = upTo;
-            for (Back &b : backs) {
-                if (b.end <= done) {
-                    const qsizetype at = all.indexOf(b.sequence, std::max<qsizetype>(0, done - b.sequence.size() + 1));
-                    b.end = at < 0 ? all.size() + 1 : at + b.sequence.size();
-                }
-                end = std::min(end, b.end);
-            }
             const bool stop = next < found.size() && found[next].at < end;
             if (stop) end = found[next].at;
             if (end > done) vterm_input_write(vt, all.constData() + done, size_t(end - done));

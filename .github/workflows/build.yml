@@ -70,7 +70,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libclang-rt-18-dev qt6-base-dev qt6-qpa-plugins libvterm-dev \
-              libxcb1-dev libssh-dev libargon2-dev libssl-dev cmake ninja-build fonts-dejavu-core
+              libxcb1-dev libssh-dev libargon2-dev libssl-dev cmake ninja-build fonts-dejavu-core dpkg-dev perl
+      - name: libvterm with AddressSanitizer
+        run: |
+          sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          tests/fuzz/vterm.sh
       - name: Fuzz
         run: tests/fuzz.sh 60
 

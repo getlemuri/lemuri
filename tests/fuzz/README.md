@@ -10,6 +10,7 @@ The parsers that anyone can feed, run by libFuzzer (clang) with AddressSanitizer
 | `FuzzSshConfig` | `~/.ssh/config` as the import of hosts reads it, with `Include` | the user's own file, or one copied from elsewhere |
 | `FuzzTerminal` | what the terminal shows, with changes of size, the wheel and drawing in between | any server, or a file shown with `cat` |
 
+    tests/fuzz/vterm.sh      # once: a libvterm checked too, for FuzzTerminal (the CI does it)
     tests/fuzz.sh 300        # every target at once, for 300 s
 
 A finding is saved in `build-fuzz/` as `crash-…` or `timeout-…`. Run the target on it alone to see the stack:

@@ -164,7 +164,7 @@ Backup::Contents Backup::open(const QByteArray &file, const QString &passphrase,
     Contents c;
     // Missing lists (a file made by hand) become empty; anything of the wrong shape is a damaged file.
     c.from = o["from"].isString() ? o["from"].toString() : QString("?");
-    c.created = qint64(o["created"].toDouble());
+    c.created = o["created"].toInteger();
     auto list = [&](const char *k) {
         QJsonValue v = o[k];
         if (!v.isUndefined() && !v.isNull() && !v.isArray()) throw notABackup();

@@ -322,7 +322,11 @@ private:
      */
     struct SequenceGuard {
         static constexpr int MAX_ARGUMENTS = 14;
-        /** From `at` up to `end`: the final "b" of a REP, with how many times, or what to drop (`count` 0). */
+        static constexpr int CURSOR_BACK = -1;
+        /**
+         * From `at` up to `end`: the final "b" of a REP, with how many times, or what to drop (`count` 0). With
+         * CURSOR_BACK nothing is dropped: there ends a sequence that may put a saved cursor back.
+         */
         struct Found {
             qsizetype at, end;
             int count;

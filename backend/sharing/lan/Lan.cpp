@@ -1051,9 +1051,9 @@ QJsonObject Lan::arrival(const Run &r, const QJsonObject &m, const QString &from
     if (!ok || !d.isObject() || !d.object()["when"].isDouble()) return reply(false, "lan.wire.cannotOpen");
     QJsonObject inside = d.object();
     QString id = text(inside, "id");
-    qint64 when = qint64(inside["when"].toDouble());
+    qint64 when = inside["when"].toInteger();
     // An old or already seen envelope is a replay: whoever listens to the network could send it again.
-    if (std::abs(now() - when) > 10 * 60'000) return reply(false, "lan.wire.tooOld");
+    if (when < now() - 10 * 60'000 || when > now() + 10 * 60'000) return reply(false, "lan.wire.tooOld");
     bool again;
     {
         std::lock_guard<std::mutex> g(guard);

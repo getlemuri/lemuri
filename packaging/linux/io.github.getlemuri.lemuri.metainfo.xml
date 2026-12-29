@@ -45,7 +45,7 @@
   <releases>
     <release version="0.2.3" date="2026-12-29" urgency="high">
       <description>
-        <p>Fixes three terminal sequences that let a server, or a file shown with cat, close or freeze Lemuri. New: what your servers need today, notifications for servers down and full disks, saved commands, protection for servers in production, input methods, and a scrollback that stays where you are reading.</p>
+        <p>Fixes the terminal sequences that let a server, or a file shown with cat, close or freeze Lemuri. New: what your servers need today, notifications for servers down and full disks, saved commands, protection for servers in production, input methods, and a scrollback that stays where you are reading.</p>
       </description>
     </release>
     <release version="0.2.2" date="2026-12-09">

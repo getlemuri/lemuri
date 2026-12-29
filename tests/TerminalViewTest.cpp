@@ -847,6 +847,27 @@ private slots:
         QCOMPARE(all(t.get()).last(), QString("z"));
     }
 
+    /**
+     * The same, however the sequence is written: libvterm takes them all, and with fewer rows it wrote outside its
+     * memory. Here only the columns are fewer, so that it shows without that: the "x" went to the next line.
+     */
+    void aSavedCursorComesBackInsideHoweverItIsAsked() {
+        const QByteArray ways[] = {"\x1b" "8", "\x1b[?1048l", "\x1b[?01048l", "\x1b[?1;1048l", "\x1b[?1048;1l", QByteArray("\x1b\0" "8", 3),
+                                   "\x1b\x01" "8", "\x1b[?10\x01" "48l", "\x1b]0;title\x1b" "8"};
+        for (const QByteArray &way : ways)
+            for (qsizetype cut = 0; cut < way.size(); cut++) {
+                std::unique_ptr<TerminalView> t(with({}));
+                size(t.get(), 80, 20);
+                t->write("\x1b[6;70H\x1b" "7");
+                size(t.get(), 30, 20);
+                // Whole or in two pieces, with text right after it.
+                const QByteArray rest = way.mid(cut) + "x";
+                if (cut > 0) t->write(QString::fromLatin1(way.constData(), cut));
+                t->write(QString::fromLatin1(rest.constData(), rest.size()));
+                QVERIFY2(t->cellAt(int(t->scrollback.size()) + 5, 29).chars[0] == 'x', way.toHex(' ').constData());
+            }
+    }
+
     void linksAndColouredBarsFollowTheirText() {
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 60, 10);
