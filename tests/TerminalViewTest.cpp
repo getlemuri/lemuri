@@ -868,6 +868,60 @@ private slots:
             }
     }
 
+    /**
+     * After a new size the half sequence is written again: libvterm and the guard must agree on where they are. In a
+     * string, ESC [ starts no sequence: written again it did, and the parameters after it passed uncounted.
+     */
+    void aSequenceCutByANewSizeStaysTheSame() {
+        const QByteArray many = QByteArray(";1").repeated(8);
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 80, 20);
+        t->write("\x1b]0;title\x1b[1");
+        size(t.get(), 60, 20);
+        t->write(QString::fromLatin1(many) + "mz");
+        const QString shown = all(t.get()).join("|");
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
+        QVERIFY2(shown.contains(";1;1;1;1;1;1;1;1mz"), qPrintable(shown));
+#else
+        QCOMPARE(shown, QString("z"));  // libvterm 0.1 does start a sequence there
+#endif
+    }
+
+    /**
+     * Where libvterm leaves a string and still waits after its ESC, or is not in one yet: a sequence starts there, and
+     * its parameters are counted. Whole, cut anywhere, and with a new size at the cut.
+     */
+    void aSequenceAfterAStringThatIsNotOneIsGuarded() {
+        const QByteArray starts[] = {
+            "\x1b]0;title\x1b\a", "\x1b]0;title\x1b\xc3\xa9", "\x1bP", "\x1bP1$",
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+            "\x1b]0;title\x1b",  // libvterm 0.1 starts a sequence at any ESC in a string
+#endif
+        };
+        for (const QByteArray &start : starts) {
+            const bool dcs = start[1] == 'P';
+            const QByteArray way = start + (dcs ? "\x1b[" : "[") + QByteArray("7;").repeated(40) + "38m";
+            for (qsizetype cut = 0; cut < start.size() + 40; cut++)
+                for (int cols : {40, 50}) {
+                    // Not in the middle of a character: it would not arrive like that.
+                    if (cut > 0 && (way[cut] & 0xc0) == 0x80) continue;
+                    std::unique_ptr<TerminalView> t(with({}));
+                    size(t.get(), 40, 4);
+                    if (cut > 0) t->write(QString::fromUtf8(way.left(cut)));
+                    size(t.get(), cols, 4);
+                    t->write(QString::fromUtf8(way.mid(cut)) + "after");
+                    QCOMPARE(all(t.get()), QStringList{"after"});
+                }
+            // A saved cursor put back there comes back inside too.
+            std::unique_ptr<TerminalView> t(with({}));
+            size(t.get(), 80, 20);
+            t->write("\x1b[6;70H\x1b" "7");
+            size(t.get(), 30, 20);
+            t->write(QString::fromUtf8(start + (dcs ? "\x1b" "8x" : "8x")));
+            QVERIFY2(t->cellAt(int(t->scrollback.size()) + 5, 29).chars[0] == 'x', start.toHex(' ').constData());
+        }
+    }
+
     void linksAndColouredBarsFollowTheirText() {
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 60, 10);
