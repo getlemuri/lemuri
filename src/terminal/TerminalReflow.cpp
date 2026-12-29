@@ -65,7 +65,7 @@ void TerminalView::fill(const std::vector<Line> &lines, VTermPos at) {
     vterm_get_size(vt, &before, &unused);
     // libvterm writes whole cells in one way only: the lines it takes back from the scrollback when it grows. So it
     // grows by a whole screen, which comes in over the old one; the old one is erased, and the room it took goes.
-    put("\x18");  // a sequence cut in half is dropped here, and written again at the end
+    put("\x18");  // a sequence cut in half is dropped here, and resumed at the end
     pops = 0;
     filling = &lines;
     vterm_set_size(vt, before, cols);
@@ -82,7 +82,7 @@ void TerminalView::fill(const std::vector<Line> &lines, VTermPos at) {
         auto *info = const_cast<VTermLineInfo *>(vterm_state_get_lineinfo(state, row));
         info->continuation = row > 0 ? lines[size_t(row) - 1].wraps : !scrollback.empty() && scrollback.back().wraps;
     }
-    put(unfinished);
+    resume();
 }
 
 void TerminalView::reflow(Screenful s) {
@@ -196,8 +196,9 @@ void TerminalView::changeSize(int newCols, int newRows) {
         holding = false;
         VTermPos p;
         vterm_state_get_cursorpos(vterm_obtain_state(vt), &p);
-        QByteArray b = "\x18" + NO_REGION + "\x1b[" + QByteArray::number(p.row + 1) + ";" + QByteArray::number(p.col + 1) + "H" + unfinished;
+        QByteArray b = "\x18" + NO_REGION + "\x1b[" + QByteArray::number(p.row + 1) + ";" + QByteArray::number(p.col + 1) + "H";
         vterm_input_write(vt, b.constData(), size_t(b.size()));
+        resume();
         return;
     }
     below.reset();
@@ -226,29 +227,20 @@ void TerminalView::changeSize(int newCols, int newRows) {
 
 #endif
 
-QByteArray TerminalView::unfinishedOf(const QByteArray &b) {
-    const qsizetype n = b.size();
-    for (qsizetype i = b.indexOf('\x1b'); i >= 0 && i < n; i = b.indexOf('\x1b', i)) {
-        const qsizetype start = i++;
-        if (i >= n) return b.mid(start);
-        const char c = b[i];
-        if (c == ']' || c == 'P' || c == 'X' || c == '^' || c == '_') {
-            // A string: up to BEL or ESC \, or dropped by CAN, SUB or another sequence.
-            for (i++; i < n && b[i] != '\a' && b[i] != '\x18' && b[i] != '\x1a' && b[i] != '\x1b'; i++) {}
-            if (i >= n || (b[i] == '\x1b' && i + 1 >= n)) return b.mid(start);
-            if (b[i] == '\x1b' && b[i + 1] == '\\') i += 2;
-        } else {
-            const char last = c == '[' ? '\x3f' : '\x2f';
-            if (c == '[') i++;
-            // Written again after a new size, it does not pass through the guard: no parameters too many.
-            qsizetype keep = n;
-            for (int arguments = 1; i < n && b[i] >= '\x20' && b[i] <= last; i++)
-                if (c == '[' && (b[i] == ';' || b[i] == ':') && ++arguments == SequenceGuard::MAX_ARGUMENTS + 1) keep = i;
-            if (i >= n) return b.mid(start, keep - start);
-            if (b[i] != '\x1b') i++;
-        }
+void TerminalView::resume() {
+    vterm_input_write(vt, "\x18", 1);
+    guard = SequenceGuard{};
+    const std::vector<SequenceGuard::Found> found = guard.find(unfinished, 0);
+    // Neither what the guard drops nor the control characters in the middle, which libvterm obeyed the first time.
+    QByteArray again;
+    size_t next = 0;
+    for (qsizetype i = 0; i < unfinished.size(); i++) {
+        while (next < found.size() && found[next].end <= i) next++;
+        if (next < found.size() && found[next].at <= i) continue;
+        const auto c = static_cast<unsigned char>(unfinished[i]);
+        if ((c >= 0x20 && c != 0x7f) || c == 0x1b) again += char(c);
     }
-    return {};
+    vterm_input_write(vt, again.constData(), size_t(again.size()));
 }
 
 bool TerminalView::SequenceGuard::sequence(unsigned char c) {
@@ -276,6 +268,7 @@ bool TerminalView::SequenceGuard::sequence(unsigned char c) {
 
 std::vector<TerminalView::SequenceGuard::Found> TerminalView::SequenceGuard::find(const QByteArray &b, qsizetype from) {
     std::vector<Found> found;
+    if (in == In::Text || from == 0) start = -1;
     for (qsizetype i = from; i < b.size(); i++) {
         if (in == In::Text) {
             i = b.indexOf('\x1b', i);
@@ -291,6 +284,8 @@ std::vector<TerminalView::SequenceGuard::Found> TerminalView::SequenceGuard::fin
         if (c == 0x00 || c == 0x7f) continue;
         if (c == 0x18 || c == 0x1a) in = In::Text;
         else if (c == 0x1b) {
+            // One inside a string goes with it: read from there, it means the same again.
+            if (!string) start = i;
             in = string ? In::StringEscape : In::Escape;
             intermediate = false;
         } else if (c < 0x20) {
@@ -348,6 +343,7 @@ void TerminalView::toScreen(const QByteArray &bytes) {
     const QByteArray all = unfinished + bytes;
     qsizetype done = unfinished.size();
     const std::vector<SequenceGuard::Found> found = guard.find(all, done);
+    const SequenceGuard atEnd = guard;  // a reflow on the way starts it again
     size_t next = 0;
     // Up to there. A saved cursor put back (ESC 8, the end of vim) may be past the edge of a screen made smaller since:
     // libvterm would then write outside its memory, so it is brought back inside before anything else. The guard says
@@ -400,6 +396,8 @@ void TerminalView::toScreen(const QByteArray &bytes) {
     }
 #endif
     put(all.size());
-    unfinished = unfinishedOf(all);
+    guard = atEnd;
+    unfinished = guard.unfinished(all);
+    guard.start = 0;
     if (unfinished.size() > 65536) unfinished.clear();  // a picture or the like: not worth keeping
 }

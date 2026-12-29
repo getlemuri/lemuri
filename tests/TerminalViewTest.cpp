@@ -868,6 +868,20 @@ private slots:
             }
     }
 
+    /**
+     * After a new size the half sequence is written again: libvterm and the guard must agree on where they are. In a
+     * string, ESC [ starts no sequence: written again it did, and the parameters after it passed uncounted.
+     */
+    void aSequenceCutByANewSizeStaysTheSame() {
+        const QByteArray many = QByteArray(";1").repeated(8);
+        std::unique_ptr<TerminalView> t(with({}));
+        size(t.get(), 80, 20);
+        t->write("\x1b]0;title\x1b[1");
+        size(t.get(), 60, 20);
+        t->write(QString::fromLatin1(many) + "mz");
+        QVERIFY2(all(t.get()).join("|").contains(";1;1;1;1;1;1;1;1mz"), qPrintable(all(t.get()).join("|")));
+    }
+
     void linksAndColouredBarsFollowTheirText() {
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 60, 10);

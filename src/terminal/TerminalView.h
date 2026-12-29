@@ -310,7 +310,8 @@ private:
     bool holding = false;
     /** The start of an escape sequence whose end has not arrived: a new size in between must not lose it. */
     QByteArray unfinished;
-    static QByteArray unfinishedOf(const QByteArray &bytes);
+    /** `unfinished` written to libvterm again after a new size, through a guard that starts again with it. */
+    void resume();
     void toScreen(const QByteArray &bytes);
 
     /**
@@ -331,7 +332,11 @@ private:
             qsizetype at, end;
             int count;
         };
+        /** Reads `b` on from `from`; before it there is only the sequence not finished yet, from its start. */
         std::vector<Found> find(const QByteArray &b, qsizetype from);
+        /** Where that sequence starts in the bytes last read; -1 if it is not in them. */
+        qsizetype start = -1;
+        QByteArray unfinished(const QByteArray &b) const { return in == In::Text || start < 0 ? QByteArray() : b.mid(start); }
 
     private:
         enum class In { Text, Escape, Leader, Arguments, Intermediates, String, StringEscape } in = In::Text;

@@ -35,6 +35,8 @@ What changes for users, version by version. The format follows [Keep a Changelog
   made Lemuri read far outside its memory and close. Found by the new fuzz test of the terminal.
 - A program that puts back a cursor saved before the terminal was made smaller, asking for it in an unusual way, made
   libvterm write outside its memory and could close Lemuri. Found by the same test.
+- A sequence from a server cut in half by a change of the window's size could make libvterm write outside its memory and
+  close Lemuri. Found by the same test.
 - A host shared by a contact with a date too large for a number is refused; what it gave was undefined.
 - Why a connection failed is shown whole: on more than one line, its first and last were cut.
 - With the scrollback full, the selection and the matches of a search no longer slide off their text as lines go.
