@@ -4,6 +4,8 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-29
+
 ### Added
 - The list of servers says what they need today: how many have security updates, are to be rebooted, have a disk over
   80% or cannot be reached. A click leaves only those, and opens them side by side. A new column shows each server's

@@ -43,6 +43,11 @@
     <category>System</category>
   </categories>
   <releases>
+    <release version="0.2.3" date="2026-12-29" urgency="high">
+      <description>
+        <p>Fixes three terminal sequences that let a server, or a file shown with cat, close or freeze Lemuri. New: what your servers need today, notifications for servers down and full disks, saved commands, protection for servers in production, input methods, and a scrollback that stays where you are reading.</p>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-09">
       <description>
         <p>Per-host SSH tunnels, terminals that survive a lost connection and reconnect in place, the mouse in htop, vim and tmux, search and clickable links in the terminal, bell and notifications, and a longer scrollback in less memory.</p>
