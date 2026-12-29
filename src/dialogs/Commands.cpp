@@ -90,8 +90,9 @@ void CommandsDialog::write(Model *model, QWidget *parent, Session *s, const Save
     QString line = command.text;
     if (!names.isEmpty() || where.size() > 1) {
         FramedDialog d(parent, command.name);
-        auto *form = new QFormLayout;
         QHash<QString, QLineEdit *> fields;
+        QFormLayout *form = nullptr;
+        if (!names.isEmpty()) d.body()->addLayout(form = new QFormLayout);
         for (const QString &n : names) {
             auto *f = new QLineEdit(lastValues().value(n));
             f->setMinimumWidth(360);
@@ -99,7 +100,6 @@ void CommandsDialog::write(Model *model, QWidget *parent, Session *s, const Save
             form->addRow(n, f);
             fields.insert(n, f);
         }
-        if (!names.isEmpty()) d.body()->addLayout(form);
         d.body()->addWidget(Ui::faint(T("command.preview")));
         QLabel *preview = wrapped(Ui::code(QString()));
         preview->setTextFormat(Qt::PlainText);

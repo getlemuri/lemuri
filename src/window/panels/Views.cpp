@@ -1020,7 +1020,7 @@ private:
         why->ensurePolished();
         const int natural = why->fontMetrics().boundingRect(QRect(0, 0, WIDEST, 10000), Qt::TextWordWrap, why->text()).width() + 2 * AIR;
         const int wide = std::max(60, std::min({WIDEST, natural, width() - 24}));
-        why->setFixedSize(wide, why->heightForWidth(wide));
+        why->setFixedSize(wide, std::max(0, why->heightForWidth(wide)));  // -1 while there is no text
     }
 
     Model *model;
