@@ -312,6 +312,8 @@ private:
     QByteArray unfinished;
     /** `unfinished` written to libvterm again after a new size, through a guard that starts again with it. */
     void resume();
+    /** After a new size: no scrolling region nor side margins, the cursor and the unfinished sequence where they were. */
+    void noRegion();
     void toScreen(const QByteArray &bytes);
 
     /**

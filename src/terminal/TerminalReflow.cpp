@@ -8,18 +8,22 @@
 // and in the scrollback. libvterm alone cuts them, for good; its own reflow leaves the scrollback as it is, and can
 // abort the app (a long line in a short terminal) or read outside its buffer.
 
-#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
-
 namespace {
-
-/** A cell kept as blank by libvterm: one with no text; the second half of a wide character is not. */
-bool blank(const VTermScreenCell &c) { return c.chars[0] == 0; }
 
 /**
  * The scrolling region and the side margins are let go at a new size, as in xterm: libvterm keeps them past the edge
  * of a smaller screen, and then writes outside its memory. Programs set them again.
  */
 const QByteArray NO_REGION = "\x1b[?69l\x1b[r";
+
+}  // namespace
+
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
+
+namespace {
+
+/** A cell kept as blank by libvterm: one with no text; the second half of a wide character is not. */
+bool blank(const VTermScreenCell &c) { return c.chars[0] == 0; }
 
 }  // namespace
 
@@ -194,11 +198,7 @@ void TerminalView::changeSize(int newCols, int newRows) {
         holding = below.has_value();
         vterm_set_size(vt, rows, cols);
         holding = false;
-        VTermPos p;
-        vterm_state_get_cursorpos(vterm_obtain_state(vt), &p);
-        QByteArray b = "\x18" + NO_REGION + "\x1b[" + QByteArray::number(p.row + 1) + ";" + QByteArray::number(p.col + 1) + "H";
-        vterm_input_write(vt, b.constData(), size_t(b.size()));
-        resume();
+        noRegion();
         return;
     }
     below.reset();
@@ -220,12 +220,23 @@ void TerminalView::changeSize(int newCols, int newRows) {
 
 // libvterm 0.1 (Debian 12) does not say which lines go on from the one above: they stay as libvterm leaves them.
 void TerminalView::changeSize(int newCols, int newRows) {
+    const bool smaller = newCols < cols || newRows < rows;
     cols = newCols;
     rows = newRows;
     vterm_set_size(vt, rows, cols);
+    // Only then may they be past the edge. Otherwise the cursor stays as it is, waiting at the end of a full line too.
+    if (smaller) noRegion();
 }
 
 #endif
+
+void TerminalView::noRegion() {
+    VTermPos p;
+    vterm_state_get_cursorpos(vterm_obtain_state(vt), &p);
+    const QByteArray b = "\x18" + NO_REGION + "\x1b[" + QByteArray::number(p.row + 1) + ";" + QByteArray::number(p.col + 1) + "H";
+    vterm_input_write(vt, b.constData(), size_t(b.size()));
+    resume();
+}
 
 void TerminalView::resume() {
     vterm_input_write(vt, "\x18", 1);

@@ -501,6 +501,9 @@ private slots:
     }
 
     void linksAProgramMarksWithOsc8() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("libvterm 0.1 does not hand over the OSC it does not know");
+#endif
         std::unique_ptr<TerminalView> t(with({""}));
         t->write("\x1b]8;;https://lemuri.dev/doc\x1b\\click here\x1b]8;;\x1b\\ and \x1b]8;id=1;https://b.org\aB\x1b]8;;\a");
         QCOMPARE(linkAt(t.get(), 0, 0), QString("https://lemuri.dev/doc"));
@@ -587,6 +590,9 @@ private slots:
     }
 
     void theScrollbackKeepsLinesWithoutTheirBlankEnd() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("with libvterm 0.1 the scrollback keeps the lines whole");
+#endif
         std::unique_ptr<TerminalView> t(with({"short", "\x1b[44m    \x1b[0m"}));
         for (int i = 0; i < 40; i++) t->write("\r\nfill");
         QCOMPARE(t->scrollback[0].size(), size_t(5));          // "short", not the whole width
@@ -648,6 +654,9 @@ private slots:
     }
 
     void narrowThenWideGivesTheLinesBack() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("libvterm 0.1 does not say which lines go on: they are not broken again");
+#endif
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 80, 20);
         QStringList lines;
@@ -690,6 +699,9 @@ private slots:
     }
 
     void afterAClearTheScrollbackStaysAbove() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("libvterm 0.1 does not say which lines go on: they are not broken again");
+#endif
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 80, 10);
         for (int i = 0; i < 30; i++) t->write(QString("old %1\r\n").arg(i));
@@ -701,6 +713,9 @@ private slots:
     }
 
     void theCursorWaitingAtTheEdgeAndWideCharactersSurvive() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("libvterm 0.1 does not say which lines go on: they are not broken again");
+#endif
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 20, 5);
         t->write(longText(20));  // the line is full: the next character goes on the next line
@@ -723,6 +738,9 @@ private slots:
     }
 
     void aLineTallerThanTheScreenDoesNotStopTheApp() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("libvterm 0.1 does not say which lines go on: they are not broken again");
+#endif
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 80, 10);
         t->write("$ " + longText(700));
@@ -732,6 +750,9 @@ private slots:
     }
 
     void underAFullScreenProgramTheShellKeepsItsLines() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("libvterm 0.1 does not say which lines go on: they are not broken again");
+#endif
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 80, 10);
         QStringList lines;
@@ -785,7 +806,11 @@ private slots:
         // In pieces, with control characters inside, after a string dropped half way.
         shows({"a\x1b", "[", "3", "b", "z"}, "aaaaz");
         shows({QString("a\x1b[3\x07"), "bz"}, "aaaaz");
+#if VTERM_VERSION_MAJOR > 0 || VTERM_VERSION_MINOR >= 3
         shows({"a\x1b]0;t\x1b[3bz"}, "a3bz");
+#else
+        shows({"a\x1b]0;t\x1b[3bz"}, "aaaaz");  // libvterm 0.1 does start a sequence there
+#endif
         shows({"a\x1b]0;t\x1b\\\x1b[3bz"}, "aaaaz");
         // Not the sequence: text, and others that end in b.
         shows({"a[3bz"}, "a[3bz");
@@ -845,6 +870,19 @@ private slots:
         t->write("\x1b" "8x\r\ny\r\nz");
         QVERIFY(t->cursor.row < 2 && t->cursor.col < 30);
         QCOMPARE(all(t.get()).last(), QString("z"));
+    }
+
+    /** A scrolling region that starts under the last row of a smaller screen: libvterm scrolled a negative height. */
+    void aRegionUnderASmallerScreenIsLetGo() {
+        for (const char *what : {"\r\nx\r\ny\r\nz", "\x1b[1;1H\x1b[3L\x1b[3M\x1bM\x1b[4S\x1b[4Tz"}) {
+            std::unique_ptr<TerminalView> t(with({}));
+            size(t.get(), 80, 20);
+            t->write("\x1b[10;18r\x1b[12;1H");
+            size(t.get(), 80, 4);
+            t->write(what);
+            QVERIFY(t->cursor.row < 4);
+            QVERIFY(all(t.get()).join("").contains('z'));
+        }
     }
 
     /**
@@ -923,6 +961,9 @@ private slots:
     }
 
     void linksAndColouredBarsFollowTheirText() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("libvterm 0.1 does not say which lines go on: they are not broken again");
+#endif
         std::unique_ptr<TerminalView> t(with({}));
         size(t.get(), 60, 10);
         t->write(longText(50) + "\x1b]8;;https://example.org\a the link\x1b]8;;\a\r\n\x1b[44m\x1b[K\x1b[0m\r\n$ ");
@@ -954,6 +995,9 @@ private slots:
     }
 
     void programsAskForNotificationsAndRingTheBell() {
+#if VTERM_VERSION_MAJOR == 0 && VTERM_VERSION_MINOR < 3
+        QSKIP("libvterm 0.1 does not hand over the OSC it does not know");
+#endif
         std::unique_ptr<TerminalView> t(with({""}));
         QSignalSpy note(t.get(), &TerminalView::notified), rang(t.get(), &TerminalView::bell);
         t->write("\x1b]9;Backup finished\a");
