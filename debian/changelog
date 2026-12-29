@@ -1,7 +1,7 @@
 lemuri (0.2.3-1) unstable; urgency=high
 
   * Output from a server, or a file shown with cat, no longer closes or
-    freezes Lemuri: three sequences that did are fixed.
+    freezes Lemuri: the sequences that did are fixed.
   * The list of servers says what they need today: updates, reboots, disks.
   * Notifications for servers down and full disks; saved commands.
   * Servers in production: a red band, and a question before pasting lines.

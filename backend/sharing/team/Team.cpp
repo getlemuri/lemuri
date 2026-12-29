@@ -248,7 +248,7 @@ bool Team::decidedRemember(const Parcel &p) {
         qint64 now = QDateTime::currentMSecsSinceEpoch();
         // Remembered until the envelope would be too old anyway.
         for (auto it = m.begin(); it != m.end();)
-            it = now - qint64(it.value().toDouble()) > DecidedEnvelopes::MAX_AGE_MS + DAY_MS ? m.erase(it) : ++it;
+            it = now - it.value().toInteger() > DecidedEnvelopes::MAX_AGE_MS + DAY_MS ? m.erase(it) : ++it;
         m[p.id] = p.when;
         vaultAccess.vault().remember(DECIDED, QString::fromUtf8(QJsonDocument(m).toJson(QJsonDocument::Compact)));
         return true;

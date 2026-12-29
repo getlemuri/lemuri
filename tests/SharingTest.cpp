@@ -326,6 +326,9 @@ private slots:
         QVERIFY(!bad.admit().isNull());
         Parcel noPort = Parcel::fromJson("{\"name\":\"x\",\"address\":\"a\",\"user\":\"u\",\"port\":0}", &ok);
         QVERIFY(!noPort.admit().isNull());
+        // A date past 64 bits is no date: found by FuzzEnvelope.
+        QCOMPARE(Parcel::fromJson("{\"when\":1e300}", &ok).when, qint64(0));
+        QCOMPARE(Parcel::fromJson("{\"when\":1767000000000}", &ok).when, qint64(1767000000000));
         // The sender's key path never comes along: it names a file on their PC.
         QVERIFY(!p.asHost().json.contains("key"));
         QCOMPARE(Parcel::fromJson("{\"name\":\"x\",\"authMethod\":\"CHIAVE\"}", &ok).authMethod, QString("KEY"));

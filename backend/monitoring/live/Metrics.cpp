@@ -100,7 +100,7 @@ QJsonObject Metrics::parse(const QString &text) {
             else if (ok && p[1] == "MemAvailable:") memFree = n;
         } else if (p[0] == "U") {
             double s = p[1].toDouble(&ok);
-            if (ok) on = qint64(s);
+            if (ok && s >= 0 && s < 1e12) on = qint64(s);
         } else if (p[0] == "D" && p.size() >= 5 && !dots.contains(p[4])) {
             bool a, b, c;
             qint64 total = p[1].toLongLong(&a), used = p[2].toLongLong(&b), free = p[3].toLongLong(&c);
@@ -199,7 +199,7 @@ void Metrics::refresh(const Host &h, const Jumps::Route &route, bool force, Outc
     {
         std::lock_guard<std::mutex> l(m);
         QJsonObject before = lastOnes.value(id);
-        if (!force && before["error"].isString() && now() - qint64(before["when"].toDouble()) < PAUSE_AFTER_ERROR_MS) return;
+        if (!force && before["error"].isString() && now() - before["when"].toInteger() < PAUSE_AFTER_ERROR_MS) return;
         if (reading.contains(id)) return;
         reading.insert(id);
     }
@@ -240,7 +240,7 @@ void Metrics::updates(const Host &h, const Jumps::Route &route, bool force, Outc
         std::lock_guard<std::mutex> l(m);
         known = updatesKnown.value(id);
     }
-    if (!force && !known.isEmpty() && now() - qint64(known["when"].toDouble()) < KEEP_MS) {
+    if (!force && !known.isEmpty() && now() - known["when"].toInteger() < KEEP_MS) {
         outcome(known);
         return;
     }
@@ -306,7 +306,7 @@ void Metrics::security(const Host &h, const Jumps::Route &route, bool force, Out
         std::lock_guard<std::mutex> l(m);
         known = securityKnown.value(id);
     }
-    if (!force && !known.isEmpty() && now() - qint64(known["when"].toDouble()) < KEEP_MS) {
+    if (!force && !known.isEmpty() && now() - known["when"].toInteger() < KEEP_MS) {
         outcome(known);
         return;
     }

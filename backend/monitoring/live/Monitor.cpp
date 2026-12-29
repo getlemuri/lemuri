@@ -132,7 +132,7 @@ void Monitor::readDue() {
             refresh(h.id(), false);
             continue;
         }
-        qint64 age = now - qint64((*it)["when"].toDouble());
+        qint64 age = now - (*it)["when"].toInteger();
         if (age >= ((*it)["error"].isString() ? (unlocked ? 0 : RETRY_AFTER_ERROR_MS) : READ_EVERY_MS)) refresh(h.id(), false);
     }
 }
