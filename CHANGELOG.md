@@ -4,6 +4,11 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Fixed
+- On Debian 12, a program that scrolls a part of the screen only (vim, less, tmux), in a terminal then made smaller,
+  could make libvterm write outside its memory and close Lemuri. The part is let go at a smaller size, as it already
+  was with newer versions of libvterm.
+
 ## [0.2.3] - 2026-12-29
 
 ### Added
