@@ -4,6 +4,13 @@ What changes for users, version by version. The format follows [Keep a Changelog
 
 ## [Unreleased]
 
+### Added
+- A notification when servers have security updates to install or need a restart: one a day at most, for all of them
+  together, and nothing is told twice. A server that installs its updates by itself is told only if they are still
+  there after two days. It can be turned off in Settings, Servers.
+- Notifications have Lemuri's name and icon and a button that opens the server. A new one takes the place of the one
+  before about the same thing, such as a server that is back.
+
 ### Fixed
 - On Debian 12, a program that scrolls a part of the screen only (vim, less, tmux), in a terminal then made smaller,
   could make libvterm write outside its memory and close Lemuri. The part is let go at a smaller size, as it already

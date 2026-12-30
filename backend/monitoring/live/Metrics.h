@@ -37,13 +37,14 @@ public:
     static const QString COMMAND;
     /**
      * Pending updates ("A packages;security") and reboot ("R yes packages" or "R no"; nothing when the system cannot
-     * tell). Only reads what the package manager already knows: it never downloads the lists.
+     * tell); "S yes" when the server installs its updates by itself. Only reads what the package manager already
+     * knows: it never downloads the lists.
      */
     static const QString UPDATES;
 
     /** {cpu, cpuUsage, memTotalKb, memFreeKb, disks: [{dot, totalKb, usedKb, freeKb}], onForS}; throws Fail if not Linux. */
     static QJsonObject parse(const QString &text);
-    /** {packages, security, reboot, rebootBecause, error, when}: null where unknown. */
+    /** {packages, security, reboot, rebootBecause, automatic, error, when}: null where unknown. */
     static QJsonObject parseUpdates(const QString &text, qint64 when);
 
     using Outcome = std::function<void(const QJsonObject &)>;

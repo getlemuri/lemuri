@@ -5,6 +5,7 @@
 #include "monitoring/live/Alerts.h"
 #include "monitoring/live/Metrics.h"
 #include "monitoring/live/Probe.h"
+#include "monitoring/live/UpdateAlerts.h"
 #include "monitoring/audit/SecurityAudit.h"
 
 #include <QProcess>
@@ -128,6 +129,92 @@ private slots:
         QVERIFY(later.disks("h", disks(90, 95)));
         later.forget("h");
         QVERIFY(later.told().isEmpty());
+    }
+
+    static QJsonObject pending(int security, bool reboot = false, bool automatic = false) {
+        return {{"security", security}, {"reboot", reboot}, {"automatic", automatic}, {"error", QJsonValue()}};
+    }
+
+    void updatesAreToldOnceADayAndTogether() {
+        constexpr qint64 H = UpdateAlerts::HOUR_MS, T0 = 1'000'000 * H;
+        UpdateAlerts a;
+        a.read("a", pending(3), T0);
+        a.read("b", pending(0, true), T0);
+        a.read("c", pending(0), T0);
+        QVERIFY(a.due(T0));
+        auto first = a.take(T0);
+        QVERIFY(first);
+        QCOMPARE(first->security, (QMap<QString, int>{{"a", 3}}));
+        QCOMPARE(first->reboot, QStringList{"b"});
+        QCOMPARE(first->json()["hosts"].toArray(), (QJsonArray{"a", "b"}));
+        // News within the day waits, also over another start of the app; what was told is not told again.
+        UpdateAlerts later;
+        later.restore(a.saved());
+        for (int h = 6; h < 24; h += 6) {
+            later.read("a", pending(3), T0 + h * H);
+            later.read("b", pending(0, true), T0 + h * H);
+            later.read("c", pending(2), T0 + h * H);
+            QVERIFY(!later.take(T0 + h * H));
+        }
+        auto second = later.take(T0 + 24 * H);
+        QVERIFY(second);
+        QCOMPARE(second->security, (QMap<QString, int>{{"c", 2}}));
+        QVERIFY(second->reboot.isEmpty());
+        // Unchanged for days: silence.
+        for (int h = 30; h < 24 * 10; h += 6) {
+            for (const char *id : {"a", "c"}) later.read(id, pending(id[0] == 'a' ? 3 : 2), T0 + h * H);
+            later.read("b", pending(0, true), T0 + h * H);
+            QVERIFY(!later.take(T0 + h * H));
+        }
+    }
+
+    void updatesInstalledMakeTheNextOnesNews() {
+        constexpr qint64 H = UpdateAlerts::HOUR_MS, T0 = 1'000'000 * H;
+        UpdateAlerts a;
+        a.read("a", pending(5, true), T0);
+        QVERIFY(a.take(T0));
+        a.read("a", pending(1, false), T0 + 30 * H);
+        QVERIFY(!a.take(T0 + 30 * H));
+        a.read("a", pending(2, true), T0 + 36 * H);
+        auto next = a.take(T0 + 36 * H);
+        QVERIFY(next);
+        QCOMPARE(next->security.value("a"), 2);
+        QCOMPARE(next->reboot, QStringList{"a"});
+        // An old reading, a failed one, a system that cannot tell: nothing to say.
+        a.read("a", pending(9), T0 + 100 * H);
+        QVERIFY(!a.due(T0 + 113 * H));
+        UpdateAlerts b;
+        b.read("x", {{"security", QJsonValue()}, {"reboot", QJsonValue()}, {"error", QJsonValue()}}, T0);
+        b.read("y", {{"security", 4}, {"error", "no"}}, T0);
+        QVERIFY(!b.due(T0));
+        // A clock once in the future does not silence it.
+        b.restore({{"last", T0 + 5000 * H}});
+        b.read("x", pending(1), T0);
+        QVERIFY(b.take(T0));
+        b.forget("x");
+        QVERIFY(b.saved()["hosts"].toObject().isEmpty());
+    }
+
+    void automaticUpdatesAreToldOnlyWhenTheyDoNotWork() {
+        constexpr qint64 H = UpdateAlerts::HOUR_MS, T0 = 1'000'000 * H;
+        UpdateAlerts a;
+        // Installed every day: never told.
+        for (int h = 0; h < 24 * 7; h += 6) {
+            a.read("a", pending(h % 24 == 0 ? 0 : 4, false, true), T0 + h * H);
+            QVERIFY(!a.due(T0 + h * H));
+        }
+        // Lemuri closed for a week: those of now may be others.
+        const qint64 T1 = T0 + 14 * 24 * H;
+        a.read("a", pending(4, false, true), T1);
+        QVERIFY(!a.due(T1));
+        for (int h = 6; h < 48; h += 6) {
+            a.read("a", pending(4, false, true), T1 + h * H);
+            QVERIFY(!a.due(T1 + h * H));
+        }
+        a.read("a", pending(4, false, true), T1 + 48 * H);
+        QVERIFY(a.take(T1 + 48 * H));
+        QVERIFY(Metrics::parseUpdates("A 1;1\nR no\nS yes\n", 0)["automatic"].toBool());
+        QVERIFY(!Metrics::parseUpdates("A 1;1\nR no\n", 0)["automatic"].toBool());
     }
 
     void metricsFromANonLinuxReply() {

@@ -54,6 +54,7 @@ Only one copy runs per user: starting a second one brings the first to the front
     tests/update_test.py          # package updates against a fake GitHub (signed, tampered, wrong key, downgrade...);
                                   # only the test build, build/lemuri-core-testing, reads the fake address
     tests/transfer_test.py        # the limits of a download: too deep, too many names, asked about, no space left
+    tests/alerts_test.py          # the notifications of security updates: together, once, not again after a restart
     tests/team_test.py            # two backends sharing hosts: key cards, envelopes, the local network, pairing
     tests/shots.sh                # a screenshot of every page and dialog, in build/shots/
     tests/sanitize.sh address     # the tests built with AddressSanitizer and UBSan ("thread": ThreadSanitizer, noisy)

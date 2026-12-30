@@ -311,7 +311,10 @@ public:
     bool production(Session *tab) const;
     /** Asked before a paste of more lines into a terminal in production (see Actions). */
     std::function<bool(Session *, const QString &)> mayPaste;
-    /** The "alerts" setting: whether a server that stops answering or a disk nearly full is notified. */
+    /**
+     * The "alerts" setting: whether a server that stops answering or a disk nearly full is notified. That of the
+     * updates ("updateAlerts") is followed by the backend, which without it does not read them.
+     */
     bool alertsOn() const { return alerts; }
     void setAlerts(bool on) { alerts = on; }
 
@@ -345,8 +348,11 @@ signals:
      * program asked for. The window flashes in the task bar; a notification is shown by the system.
      */
     void attention(Session *s, const QString &title, const QString &message);
-    /** The monitoring has something to notify; `hostId` is the server it is about, empty when they are many. */
-    void alerted(const QString &hostId, const QString &title, const QString &message);
+    /**
+     * The monitoring has something to notify; `hostId` is the server it is about, empty when they are many. One with
+     * the same `key` takes the place of the one before: a server back, of the server down.
+     */
+    void alerted(const QString &hostId, const QString &title, const QString &message, const QString &key);
     void typesCommandsChanged(bool on);
     void menuBarChanged(bool on);
     /** An error the user should see, from a request nobody else answers. */

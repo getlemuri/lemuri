@@ -628,7 +628,7 @@ namespace {
 /** The settings applied with OK or Apply (the vault, backup and update buttons act at once). */
 struct Choices {
     QComboBox *language = nullptr, *probe = nullptr, *theme = nullptr, *commands = nullptr;
-    QCheckBox *splash = nullptr, *types = nullptr, *alerts = nullptr, *lan = nullptr, *carrierGrade = nullptr, *automatic = nullptr;
+    QCheckBox *splash = nullptr, *types = nullptr, *alerts = nullptr, *updateAlerts = nullptr, *lan = nullptr, *carrierGrade = nullptr, *automatic = nullptr;
     /** Only on GNOME with the installed app (Dock::available). */
     QCheckBox *dock = nullptr;
     /** The terminal's look: its font and size, its background and text (invalid: the theme's). */
@@ -646,7 +646,7 @@ struct Choices {
                 .arg(lan->isChecked()).arg(automatic->isChecked()).arg(splash->isChecked()).arg(carrierGrade->isChecked()) + (dock && dock->isChecked() ? "|dock" : "")
                 + QString("|%1|%2|%3|%4|%5").arg(font->currentFont().family()).arg(size->value()).arg(scrollback->value()).arg(colourName(*bgColour)).arg(colourName(*fgColour))
                 + (currentLine->isChecked() ? "|line" : "") + QString("|commands%1").arg(commands->currentIndex())
-                + (alerts->isChecked() ? "|alerts" : "");
+                + (alerts->isChecked() ? "|alerts" : "") + (updateAlerts->isChecked() ? "|updateAlerts" : "");
     }
     /** A colour as saved: #rrggbb, or empty for the theme's. */
     static QString colourName(const QColor &c) { return c.isValid() ? c.name() : QString(); }
@@ -806,7 +806,10 @@ QWidget *serversPage(const QJsonObject &ui, Choices &c) {
     c.types->setChecked(ui["terminalCommands"].toString() == "true");
     c.alerts = new QCheckBox(T("settings.alerts"));
     c.alerts->setChecked(ui["alerts"].toString("true") != "false");
-    return page({group(T("settings.probe"), {c.probe, note(T("settings.probe.note")), c.alerts, note(T("settings.alerts.note"))}),
+    c.updateAlerts = new QCheckBox(T("settings.updateAlerts"));
+    c.updateAlerts->setChecked(ui["updateAlerts"].toString("true") != "false");
+    return page({group(T("settings.probe"), {c.probe, note(T("settings.probe.note")), c.alerts, note(T("settings.alerts.note")),
+                                             c.updateAlerts, note(T("settings.updateAlerts.note"))}),
                  group(T("settings.terminal"), {c.types, note(T("settings.typesCommands.note"))})});
 }
 
@@ -959,7 +962,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
     QObject::connect(c.theme, &QComboBox::currentIndexChanged, &d, compare);
     QObject::connect(c.commands, &QComboBox::currentIndexChanged, &d, compare);
     QObject::connect(c.probe, &QComboBox::currentIndexChanged, &d, compare);
-    for (QCheckBox *box : {c.types, c.alerts, c.lan, c.automatic, c.splash, c.carrierGrade, c.dock, c.currentLine})
+    for (QCheckBox *box : {c.types, c.alerts, c.updateAlerts, c.lan, c.automatic, c.splash, c.carrierGrade, c.dock, c.currentLine})
         if (box) QObject::connect(box, &QCheckBox::toggled, &d, compare);
     QObject::connect(c.font, &QFontComboBox::currentFontChanged, &d, compare);
     QObject::connect(c.size, &QSpinBox::valueChanged, &d, compare);
@@ -971,6 +974,7 @@ void buttons(FramedDialog &d, Model *model, const Choices &c) {
                                                                             {"terminalCommands", c.types->isChecked() ? "true" : "false"},
                                                                             {"splash", c.splash->isChecked() ? "true" : "false"},
                                                                             {"alerts", c.alerts->isChecked() ? "true" : "false"},
+                                                                            {"updateAlerts", c.updateAlerts->isChecked() ? "true" : "false"},
                                                                             {"theme", c.theme->currentData().toString()},
                                                                             {"terminalFont", c.font->currentFont().family()},
                                                                             {"terminalFontSize", QString::number(c.size->value())},

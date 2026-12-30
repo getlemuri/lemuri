@@ -3,6 +3,7 @@
 #include "monitoring/live/Alerts.h"
 #include "monitoring/live/Metrics.h"
 #include "monitoring/live/Probe.h"
+#include "monitoring/live/UpdateAlerts.h"
 
 #include <QHash>
 #include <QJsonObject>
@@ -33,6 +34,13 @@ private:
     void probed(const QHash<QString, Host::Reach> &states);
     /** A good reading: a disk that has become nearly full is told, once. */
     void checkDisks(const QString &id, const QJsonObject &reading);
+    /** The updates of a host whose connection just worked, a few times a day, for the notifications (UpdateAlerts). */
+    void readUpdates(const Host &h);
+    /** Updates read, here or because a page asked: what is news is told soon, with that of the other hosts. */
+    void checkUpdates(const QString &id, const QJsonObject &updates);
+    void saveUpdateAlerts();
+    /** The "updateAlerts" setting. */
+    static bool updateAlertsOn();
     QList<Probe::Target> targets() const;
     static int probeMinutes();
     /** The minutes as they can be: 0 (never) or at least Probe::MIN_MINUTES. */
@@ -45,8 +53,15 @@ private:
     Probe probe;
     Metrics metrics;
     Alerts alerts;
+    UpdateAlerts updateAlerts;
+    /** What was last written of updateAlerts. */
+    QJsonObject updateAlertsSaved;
     /** The round that settles a missed answer is on its way. */
     bool secondLook = false;
+    /** The notification of the updates is on its way. */
+    bool gathering = false;
+    /** host id -> when its updates are to be read again. */
+    QHash<QString, qint64> updatesDue;
     /** host id -> the last reading sent. */
     QHash<QString, QJsonObject> resources;
     bool launched = false;

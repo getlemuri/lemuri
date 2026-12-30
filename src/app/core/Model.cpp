@@ -215,7 +215,7 @@ void Model::onEvent(const QString &name, const QJsonObject &m) {
     } else if (name == "hosts") {
         showHosts(m);
     } else if (name == "alert") {
-        if (alerts) showAlert(m);
+        if (alerts || m["kind"].toString() == "updates") showAlert(m);
     } else if (name == "metrics") {
         d.metrics.insert(m["host"].toString(), m["result"].toObject());
         emit metricsChanged(m["host"].toString());
@@ -295,16 +295,50 @@ void Model::showAlert(const QJsonObject &m) {
     if (names.size() != 1) id.clear();
     QString list = names.mid(0, NAMED).join(", ");
     if (names.size() > NAMED) list += "…";
-    if (kind == "down") {
-        emit alerted(id, id.isEmpty() ? T("alert.down.many", count) : T("alert.down", list), id.isEmpty() ? list : T("alert.down.text"));
+    QStringList ids;
+    for (const QJsonValue &v : m["hosts"].toArray()) ids << v.toString();
+    const QString reach = "reach:" + ids.join(',');
+    if (kind == "updates") {
+        const QJsonObject security = m["security"].toObject();
+        const QJsonArray reboot = m["reboot"].toArray();
+        if (!id.isEmpty()) {
+            const int n = security[id].toInt();
+            if (n == 0) emit alerted(id, T("alert.reboot", list), T("alert.reboot.text"), kind);
+            else emit alerted(id, T("alert.updates", list), T(reboot.isEmpty() ? "alert.updates.text" : "alert.updates.reboot", QString::number(n)), kind);
+            return;
+        }
+        // On one line, since GNOME joins them anyway: each server with how many, those with more to install first.
+        struct Item {
+            QString name;
+            int updates;
+            bool restart;
+        };
+        QList<Item> items;
+        for (const QJsonValue &v : m["hosts"].toArray())
+            if (const Host *h = host(v.toString())) items << Item{h->name, security[h->id].toInt(), reboot.contains(h->id)};
+        std::stable_sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.updates > b.updates; });
+        const auto updated = std::count_if(items.begin(), items.end(), [](const Item &i) { return i.updates > 0; });
+        QStringList said;
+        for (const Item &i : items.mid(0, NAMED)) {
+            const QString n = QString::number(i.updates);
+            // With nothing to install anywhere, the title says it all.
+            if (updated == 0) said << i.name;
+            else said << i.name + " (" + (i.updates == 0 ? T("alert.item.restart") : i.restart ? T("alert.item.both", n) : n) + ")";
+        }
+        QString text = said.join(", ");
+        if (said.size() < items.size()) text += " " + T("alert.item.others", QString::number(items.size() - said.size()));
+        const char *title = updated == items.size() ? "alert.updates.many" : updated == 0 ? "alert.reboot.many" : "alert.updates.mixed";
+        emit alerted({}, T(title, count), text, kind);
+    } else if (kind == "down") {
+        emit alerted(id, id.isEmpty() ? T("alert.down.many", count) : T("alert.down", list), id.isEmpty() ? list : T("alert.down.text"), reach);
     } else if (kind == "up") {
-        emit alerted(id, id.isEmpty() ? T("alert.up.many", count) : T("alert.up", list), id.isEmpty() ? list : QString());
+        emit alerted(id, id.isEmpty() ? T("alert.up.many", count) : T("alert.up", list), id.isEmpty() ? list : QString(), reach);
     } else if (kind == "network") {
-        emit alerted({}, T("alert.network"), T("alert.network.text"));
+        emit alerted({}, T("alert.network"), T("alert.network.text"), "network");
     } else if (kind == "networkBack") {
-        emit alerted({}, T("alert.networkBack"), {});
+        emit alerted({}, T("alert.networkBack"), {}, "network");
     } else if (kind == "disk") {
-        emit alerted(id, T("alert.disk", list), T("alert.disk.text", m["mount"].toString(), QString::number(int(m["used"].toDouble() * 100))));
+        emit alerted(id, T("alert.disk", list), T("alert.disk.text", m["mount"].toString(), QString::number(int(m["used"].toDouble() * 100))), "disk:" + id);
     }
 }
 

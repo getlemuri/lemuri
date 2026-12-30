@@ -266,6 +266,10 @@ def shell(channel, size):
 
 
 def run(channel, command):
+    # What the package manager would say, chosen by the test (tests/alerts_test.py).
+    said = os.environ.get("TEST_SSHD_UPDATES")
+    if said and "apt-get -s" in command:
+        command = "cat '%s'" % said
     p = subprocess.Popen(["/bin/sh", "-c", command], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          cwd=Sftp.root)
 

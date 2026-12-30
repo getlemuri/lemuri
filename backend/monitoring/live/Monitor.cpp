@@ -4,6 +4,7 @@
 #include "base/core/Params.h"
 #include "base/config/Prefs.h"
 #include "base/core/Runtime.h"
+#include "base/core/TestHooks.h"
 #include "hosts/list/Hosts.h"
 #include "hosts/routes/Jumps.h"
 #include "vault/Vault.h"
@@ -21,6 +22,10 @@ constexpr qint64 READ_EVERY_MS = 5 * 60'000;
 constexpr qint64 RETRY_AFTER_ERROR_MS = 30 * 60'000;
 /** A server that missed an answer is tried again after this, not at the next round. */
 constexpr int SECOND_LOOK_MS = 60'000;
+/** The updates are read again after this, and sooner after an error: the package lists change once or twice a day. */
+constexpr qint64 UPDATES_EVERY_MS = 6 * 60 * 60'000, UPDATES_RETRY_MS = 60 * 60'000;
+/** After the first news, the time for the other hosts to be read: one notification for all of them. */
+constexpr int GATHER_MS = 2 * 60'000;
 
 QString compact(const QJsonObject &o) {
     return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
@@ -37,8 +42,13 @@ Monitor::Monitor(Events &events, Loop &loop, Hosts &hosts, Vault &vault) : event
         metrics.forget(id);
         resources.remove(id);
         alerts.forget(id);
+        updatesDue.remove(id);
+        updateAlerts.forget(id);
+        saveUpdateAlerts();
     };
     alerts.setTold(QJsonDocument::fromJson(Prefs("lemuri/alerts").get("disks").toUtf8()).object());
+    updateAlertsSaved = QJsonDocument::fromJson(Prefs("lemuri/alerts").get("updates").toUtf8()).object();
+    updateAlerts.restore(updateAlertsSaved);
     loop.onStop([this] {
         probe.stop();
         metrics.stop();
@@ -97,7 +107,10 @@ void Monitor::ops(Router &router) {
     });
     router.later("host.updates", [this](const QJsonObject &m, const Reply &r) {
         const Host &h = hosts.host(Params::need(m, "host"));
-        metrics.updates(h, Jumps::resolve(h, hosts.all()), Params::flag(m, "force"), [r](const QJsonObject &u) { r.ok(u); });
+        metrics.updates(h, Jumps::resolve(h, hosts.all()), Params::flag(m, "force"), [this, r, id = h.id()](const QJsonObject &u) {
+            r.ok(u);
+            loop.post([this, id, u] { checkUpdates(id, u); });
+        });
     });
     router.later("host.security", [this](const QJsonObject &m, const Reply &r) {
         const Host &h = hosts.host(Params::need(m, "host"));
@@ -145,6 +158,7 @@ void Monitor::refresh(const QString &id, bool force) {
             resources.insert(id, e);
             events.event("metrics", {{"host", id}, {"result", e}});
             checkDisks(id, e);
+            if (!e["error"].isString() && e["resources"].isObject()) readUpdates(hosts.host(id));
         });
     });
 }
@@ -172,4 +186,46 @@ void Monitor::checkDisks(const QString &id, const QJsonObject &reading) {
     const QJsonObject before = alerts.told();
     if (auto a = alerts.disks(id, reading["resources"].toObject())) events.event("alert", a->json());
     if (const QJsonObject now = alerts.told(); now != before) Prefs("lemuri/alerts").put("disks", compact(now));
+}
+
+bool Monitor::updateAlertsOn() {
+    return Prefs("lemuri/ui").getBool("updateAlerts", true);
+}
+
+void Monitor::readUpdates(const Host &h) {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (h.received() || probeMinutes() == 0 || now < updatesDue.value(h.id()) || !updateAlertsOn()) return;
+    // Until it answers, as if it had failed.
+    updatesDue.insert(h.id(), now + UPDATES_RETRY_MS);
+    metrics.updates(h, Jumps::resolve(h, hosts.all()), false, [this, id = h.id()](const QJsonObject &u) {
+        loop.post([this, id, u] { checkUpdates(id, u); });
+    });
+}
+
+void Monitor::checkUpdates(const QString &id, const QJsonObject &updates) {
+    const Host *h = hosts.find(id);
+    if (!h || h->received() || updates["error"].isString()) return;
+    // The outcome may be one kept from a while ago.
+    const qint64 when = updates["when"].toInteger();
+    updatesDue.insert(id, when + UPDATES_EVERY_MS);
+    updateAlerts.read(id, updates, when);
+    saveUpdateAlerts();
+    if (gathering || !updateAlertsOn() || probeMinutes() == 0 || !updateAlerts.due(QDateTime::currentMSecsSinceEpoch())) return;
+    gathering = true;
+    QTimer::singleShot(int(TestHooks::number("LEMURI_ALERTS_GATHER_MS", GATHER_MS)), &loop, [this] {
+        gathering = false;
+        // Turned off meanwhile: not told, so not counted as told either.
+        if (!updateAlertsOn() || probeMinutes() == 0) return;
+        if (auto a = updateAlerts.take(QDateTime::currentMSecsSinceEpoch())) {
+            saveUpdateAlerts();
+            events.event("alert", a->json());
+        }
+    });
+}
+
+void Monitor::saveUpdateAlerts() {
+    const QJsonObject now = updateAlerts.saved();
+    if (now == updateAlertsSaved) return;
+    updateAlertsSaved = now;
+    Prefs("lemuri/alerts").put("updates", compact(now));
 }

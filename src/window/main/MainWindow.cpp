@@ -234,23 +234,32 @@ void MainWindow::trayIcon() {
         connect(tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
             if (r == QSystemTrayIcon::Trigger) fromOutside(true);
         });
-        connect(tray, &QSystemTrayIcon::messageClicked, this, [this] {
-            fromOutside(false);
-            if (model->host(notifiedHost)) model->select(Position::HostItem, notifiedHost);
-        });
+        connect(tray, &QSystemTrayIcon::messageClicked, this, [this] { notified(trayNotice); });
         tray->show();
     }
 
 }
 
-void MainWindow::notify(const QString &title, const QString &message, const QString &hostId) {
-    notifiedHost = hostId;
-    if (tray && tray->isVisible() && QSystemTrayIcon::supportsMessages()) {
-        tray->showMessage(title, message, QIcon(":/logo.png"), 8000);
-    } else if (QString send = QStandardPaths::findExecutable("notify-send"); !send.isEmpty()) {
-        // Arguments, never a shell; the text may come from any server, so no markup in it either.
-        QProcess::startDetached(send, {"--app-name=Lemuri", "--", title.toHtmlEscaped(), message.toHtmlEscaped()});
+void MainWindow::notify(const Notice &n) {
+    if (!notifier) {
+        notifier = new Notifier(QDBusConnection::sessionBus(), this);
+        connect(notifier, &Notifier::clicked, this, &MainWindow::notified);
     }
+    notifier->send(n, [this, n] {
+        if (tray && tray->isVisible() && QSystemTrayIcon::supportsMessages()) {
+            trayNotice = n;
+            tray->showMessage(n.title, n.message, QIcon(":/logo.png"), 8000);
+        } else if (QString send = QStandardPaths::findExecutable("notify-send"); !send.isEmpty()) {
+            // Arguments, never a shell; the text may come from any server, so no markup in it either.
+            QProcess::startDetached(send, {"--app-name=Lemuri", "--", n.title.toHtmlEscaped(), n.message.toHtmlEscaped()});
+        }
+    });
+}
+
+void MainWindow::notified(const Notice &n) {
+    fromOutside(false);
+    if (model->host(n.hostId)) model->select(Position::HostItem, n.hostId);
+    else if (!n.button.isEmpty()) model->select(Position::Datacenter);
 }
 
 /** What the window follows: questions and failures of the backend, the model's changes, hosts arriving. */
@@ -262,9 +271,11 @@ void MainWindow::follow() {
         if (title.isEmpty() && message.isEmpty()) return;
         const Host *h = model->host(s->hostId);
         QString heading = title.isEmpty() ? (h ? h->name : s->title) : title + " · " + (h ? h->name : s->title);
-        notify(heading, message);
+        notify({heading, message, {}, {}, {}});
     });
-    connect(model, &Model::alerted, this, [this](const QString &hostId, const QString &title, const QString &message) { notify(title, message, hostId); });
+    connect(model, &Model::alerted, this, [this](const QString &hostId, const QString &title, const QString &message, const QString &key) {
+        notify({title, message, hostId, key, T(hostId.isEmpty() ? "alert.openAll" : "alert.open")});
+    });
     connect(backend, &Backend::ask, this, &MainWindow::ask);
     connect(backend, &Backend::failed, this, [this](const QString &why) {
         // Without a backend there may be no texts yet (the very first start): then in English.

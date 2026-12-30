@@ -70,6 +70,13 @@ const QString Metrics::UPDATES = QStringList{
     "elif command -v needs-restarting >/dev/null 2>&1; then if $T needs-restarting -r >/dev/null 2>&1; then echo 'R no'; else [ $? -eq 1 ] && echo 'R yes'; fi",
     // zypper: exit code 102 when a reboot is needed, 0 when not.
     "elif command -v zypper >/dev/null 2>&1; then $T zypper -q needs-rebooting >/dev/null 2>&1; case $? in 0) echo 'R no' ;; 102) echo 'R yes' ;; esac",
+    "fi",
+    // Updates installed by themselves: unattended-upgrades, dnf-automatic.
+    "if command -v unattended-upgrade >/dev/null 2>&1 &&"
+    " apt-config dump 2>/dev/null | grep -Eq '^APT::Periodic::Unattended-Upgrade \"([1-9]|always)'; then echo 'S yes'",
+    "elif systemctl -q is-enabled dnf-automatic-install.timer 2>/dev/null; then echo 'S yes'",
+    "elif grep -Eqs '^[[:space:]]*apply_updates[[:space:]]*=[[:space:]]*(yes|true|1)' /etc/dnf/automatic.conf &&"
+    " { systemctl -q is-enabled dnf-automatic.timer || systemctl -q is-enabled dnf5-automatic.timer; } 2>/dev/null; then echo 'S yes'",
     "fi"}.join('\n');
 
 // ── Reading the answers ──
@@ -123,6 +130,7 @@ QJsonObject Metrics::parse(const QString &text) {
 
 QJsonObject Metrics::parseUpdates(const QString &text, qint64 when) {
     QJsonValue packages, security, reboot, because;
+    bool automatic = false;
     for (const QString &line : text.split('\n')) {
         QString l = line.trimmed();
         if (l.startsWith("A ")) {
@@ -136,6 +144,8 @@ QJsonObject Metrics::parseUpdates(const QString &text, qint64 when) {
                 int s = p[1].trimmed().toInt(&ok);
                 if (ok) security = s;
             }
+        } else if (l == "S yes") {
+            automatic = true;
         } else if (l == "R no") {
             reboot = false;
         } else if (l.startsWith("R yes")) {
@@ -154,7 +164,8 @@ QJsonObject Metrics::parseUpdates(const QString &text, qint64 when) {
             because = rest.isEmpty() ? QJsonValue() : QJsonValue(rest);
         }
     }
-    return {{"packages", packages}, {"security", security}, {"reboot", reboot}, {"rebootBecause", because}, {"error", QJsonValue()}, {"when", when}};
+    return {{"packages", packages}, {"security", security}, {"reboot", reboot}, {"rebootBecause", because}, {"automatic", automatic},
+            {"error", QJsonValue()}, {"when", when}};
 }
 
 QString Metrics::reason(const SshError &e) {

@@ -41,7 +41,7 @@ if(LEMURI_COVERAGE)
 endif()
 
 # 6.4: the Qt of Ubuntu 24.04, the oldest system the Linux package is built for.
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network DBus)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(VTERM REQUIRED IMPORTED_TARGET vterm)
 
@@ -72,6 +72,7 @@ add_library(lemuri-ui STATIC
     src/window/main/Actions.cpp
     src/window/panels/HostTree.cpp
     src/window/main/MainWindow.cpp
+    src/window/main/Notifier.cpp
     src/window/main/Splash.cpp
     src/window/panels/Views.cpp
     src/dialogs/Commands.cpp
@@ -87,7 +88,7 @@ if(LEMURI_TOOLS)
     target_compile_definitions(lemuri-ui PUBLIC LEMURI_TOOLS)
 endif()
 target_compile_options(lemuri-ui PRIVATE ${LEMURI_WARNINGS})
-target_link_libraries(lemuri-ui PUBLIC Qt6::Widgets Qt6::Network PkgConfig::VTERM)
+target_link_libraries(lemuri-ui PUBLIC Qt6::Widgets Qt6::Network Qt6::DBus PkgConfig::VTERM)
 # On X11 the window asks to be brought forward as a pager would (see Instance::activate).
 if(UNIX AND NOT APPLE)
     pkg_check_modules(XCB IMPORTED_TARGET xcb)
@@ -131,6 +132,7 @@ add_library(lemuri-backend-parts OBJECT
     backend/monitoring/live/Metrics.cpp
     backend/monitoring/live/Monitor.cpp
     backend/monitoring/live/Probe.cpp
+    backend/monitoring/live/UpdateAlerts.cpp
     backend/monitoring/audit/SecurityAudit.cpp
     backend/sharing/team/ContactNames.cpp
     backend/sharing/crypto/Envelope.cpp
@@ -171,7 +173,7 @@ option(LEMURI_TESTS "Build the tests" ON)
 if(LEMURI_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     enable_testing()
-    foreach(t TextsTest TerminalViewTest ModelTest DockTest DialogTest)
+    foreach(t TextsTest TerminalViewTest ModelTest DockTest DialogTest NotifierTest)
         add_executable(${t} tests/${t}.cpp)
         target_link_libraries(${t} PRIVATE lemuri-ui Qt6::Test)
         add_test(NAME ${t} COMMAND ${t})

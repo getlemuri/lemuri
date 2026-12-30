@@ -29,6 +29,8 @@ echo "== Backend end to end ($kind)"
 echo "== Download limits ($kind)"
 "${clean[@]}" python3 "$here/tests/transfer_test.py" --core "$build/lemuri-core-testing" --package-core "$build/lemuri-core" \
     || failed+=(transfer_test)
+echo "== Notifications of the updates ($kind)"
+"${clean[@]}" python3 "$here/tests/alerts_test.py" --core "$build/lemuri-core-testing" || failed+=(alerts_test)
 echo "== Sharing between two backends ($kind)"
 "${clean[@]}" python3 "$here/tests/team_test.py" --core "$build/lemuri-core" || failed+=(team_test)
 [ ${#failed[@]} -eq 0 ] && echo "ALL PASSED ($kind)" || { echo "FAILED ($kind): ${failed[*]}"; exit 1; }

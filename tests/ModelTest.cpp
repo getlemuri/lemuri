@@ -400,6 +400,21 @@ private slots:
         model->setAlerts(false);
         emit backend->event("alert", {{"kind", "down"}, {"hosts", QJsonArray{"h1"}}});
         QCOMPARE(told.size(), 2);
+        // Security updates have a setting of their own, in the backend.
+        emit backend->event("alert", {{"kind", "updates"}, {"hosts", QJsonArray{"h1"}}, {"security", QJsonObject{{"h1", 3}}}, {"reboot", QJsonArray{}}});
+        QCOMPARE(told.size(), 3);
+        QCOMPARE(told[2][0].toString(), "h1");
+        emit backend->event("alert", {{"kind", "updates"}, {"hosts", QJsonArray{"h1", "h2"}}, {"security", QJsonObject{{"h1", 3}}}, {"reboot", QJsonArray{"h2"}}});
+        QCOMPARE(told.size(), 4);
+        QCOMPARE(told[3][0].toString(), QString());
+        const QStringList said = told[3][2].toString().split(", ");
+        QCOMPARE(said.size(), 2);
+        QCOMPARE(said[0], "alpha (3)");
+        QVERIFY(said[1].startsWith("beta ("));
+        QCOMPARE(told[3][3].toString(), "updates");
+        // Back: in the place of the one that said it was down.
+        QCOMPARE(told[0][3].toString(), "reach:h1");
+        model->setAlerts(true);
     }
 
     void variablesOfASavedCommand() {

@@ -22,6 +22,8 @@ python3 "$here/tests/update_test.py" --package-core "$core" || failed+=(update_t
 echo "== Download limits"
 # Lower limits for the tests' backend; the package's one must keep its own.
 python3 "$here/tests/transfer_test.py" --package-core "$core" || failed+=(transfer_test)
+echo "== Notifications of the updates"
+python3 "$here/tests/alerts_test.py" || failed+=(alerts_test)
 echo "== Sharing between two backends"
 python3 "$here/tests/team_test.py" --core "$core" || failed+=(team_test)
 echo "== Pictures"
