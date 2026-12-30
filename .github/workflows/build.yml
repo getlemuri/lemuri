@@ -79,6 +79,29 @@ jobs:
       - name: Fuzz
         run: tests/fuzz.sh 60
 
+  # Debian 12, the oldest system the app is built for: Qt 6.4 and libvterm 0.1, which hands over less than the later
+  # ones (the tests that need more are skipped there, each with its reason).
+  debian-12:
+    runs-on: ubuntu-24.04
+    container: debian:12
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends g++ pkgconf qt6-base-dev qt6-qpa-plugins libvterm-dev libxcb1-dev \
+              libssh-dev libargon2-dev libssl-dev cmake ninja-build dpkg-dev fonts-dejavu-core openssh-client \
+              python3-paramiko
+      - name: App, backend and their tests
+        run: |
+          cmake -S . -B build -G Ninja -DLEMURI_WERROR=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: Backend end to end (SSH server on loopback)
+        run: python3 tests/core_test.py
+
   # The package of debian/, as a PPA or the Debian archive would build it: in /usr, without the updater. lintian
   # says what Debian would object to; the package must install, find its backend and answer.
   debian:
